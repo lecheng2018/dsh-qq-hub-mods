@@ -511,10 +511,10 @@ test('T4.1-4b：failed 不补文本，连败触发插件熔断后不再声明 RE
   assert.equal(transportCalls.filter((call) => call.action === 'send_group_msg').length, 0, 'failed 绝不补文本')
   assert.equal(box.results.filter((item) => item.participation === 'react').length, 3)
 
-  // 同一模块文件：反馈样本落盘在本模块自己的 modules-data 目录
+  // 反馈样本落盘在本模块自己的 modules-data 目录；只认 group:30004 这一个桶，不做任何兜底
   const feedback = readFeedback()
-  const buckets = feedback.buckets || feedback.groups || feedback
-  const bucket = buckets[`group:30004`] || Object.values(buckets)[0]
+  const bucket = feedback?.groups?.['group:30004']
+  assert.ok(bucket, '必须存在 group:30004 的反馈桶')
   assert.ok(Number(bucket.circuitUntil) > Date.now(), '连败达到阈值后插件熔断必须已开启')
 
   const after = await core.dispatchLegacyEventSettled(groupEventFor('30004'))
