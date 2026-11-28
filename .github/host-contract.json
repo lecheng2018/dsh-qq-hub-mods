@@ -1,7 +1,8 @@
 {
   "owner": "lecheng2018",
   "repo": "dsh-qq-hub",
-  "sha": "ee0c7f46c0ff5456fe73193d96c4f84de74472ac",
+  "sha": "9e3a1e2c4b8b13fc32fc38e9cbf6774a26b8f1ef",
+  "hostVersion": "1.5.3",
   "sharedData": {
     "root": "modules-data",
     "status": "supported",
