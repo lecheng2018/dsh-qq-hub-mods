@@ -8,7 +8,7 @@
 //     cancelled / skipped 只记结果计数；REACT 的 unknown 额外谨慎计数（绝不当作
 //     ignored / 成功 / 失败），文本回合 unknown 不污染 REACT 账；
 //   · REACT 熔断账（reactUnknownCount / consecutiveFailures / circuitUntil / lastReactAt）
-//     收口在 onReactResult 一处，无论 feedbackEnabled 开或关都恰好记一次；
+//     收口在 onGroupResult 同一次 mutate 的 recentResultKeys 去重中；
 //   · message 观察始终返回 undefined（绝不接管消息），只统计同群 live pending 的
 //     followup —— 无 pending 的群零写盘零建桶；
 //   · 每 turnId 至多一次终态结算与一次 bias 调整（recentTurnIds 有界去重）；
@@ -124,24 +124,6 @@ export function createFeedbackEngine({ store, settings, botId = '' }) {
           if (bucket.pending.length > s.maxPendingPerGroup) bucket.pending = bucket.pending.slice(-s.maxPendingPerGroup)
         }
         bucket.lastActiveAt = Date.now()
-      })
-    },
-
-    /** 消费 REACT 终态：独立于 feedbackEnabled 的熔断去重账（reactResultKeys 有界持久）。 */
-    onReactResult(result) {
-      if (!result || typeof result !== 'object') return
-      if (result.participation !== 'react' || result.sourceModuleId !== 'group-engagement') return
-      const chatId = String(result.chatId || '')
-      const turnId = String(result.turnId || '')
-      if (!chatId || !turnId) return
-      const s = settingsOf()
-      store.mutate(chatId, (bucket) => {
-        const key = resultKey(chatId, turnId)
-        if (bucket.reactResultKeys.includes(key)) return // 熔断账去重：同回合结果只记一次
-        bucket.reactResultKeys.push(key)
-        if (bucket.reactResultKeys.length > s.maxRecentTurnIdsPerGroup) {
-          bucket.reactResultKeys = bucket.reactResultKeys.slice(-s.maxRecentTurnIdsPerGroup)
-        }
       })
     },
 

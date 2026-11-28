@@ -156,19 +156,22 @@ export default {
       return feedback.onMessage(msg)
     }))
 
-    // ---- group/result：REACT 熔断账（feedback.onReactResult，恒记账）+ 质量门终态 +
-    //      反馈观察（feedbackEnabled）。记账与去重收口在 feedback 引擎同一 mutate 内。----
+    // ---- group/result：REACT 熔断账 + 质量门终态 + 反馈观察 ----
+    // Shadow + feedbackEnabled=false 收到普通 group/result → 零建桶零写盘。
+    // 仅 feedbackEnabled 或本模块 REACT 终态才调用引擎（REACT 熔断账与 pending、
+    // 结果计数在同一次 mutate 内按 recentResultKeys 去重完成）。
     offs.push(api.on('group/result', (result) => {
       if (disposed || !result || typeof result !== 'object') return
       const s = settingsOf()
       if (s.enabled !== true) return // 回滚关 enabled：反馈与熔断账全部旁观
       const groupId = groupOf({ chatId: result.chatId })
       if (!normalizeAllowedGroupIds(s.allowedGroupIds).includes(groupId)) return undefined
+      const isSelfReact = result.participation === 'react' && result.sourceModuleId === 'group-engagement'
+      if (s.feedbackEnabled !== true && !isSelfReact) return // Shadow 纯旁观：零写盘
       guard.onGroupResult(result)
       // 一次回调一次记账：onGroupResult（计数+pending+REACT 熔断账，同 mutate 同 dedupeKey）
-      // 恒被调用 —— feedbackEnabled 只决定建不建 pending，不影响熔断账。
       feedback.onGroupResult(result)
-      if (result.participation === 'react' && result.sourceModuleId === 'group-engagement') {
+      if (isSelfReact) {
         api.log.info(`[群参与] REACT 终态 ${result.state}（${result.chatId} 回合 ${result.turnId}）`)
       }
     }))

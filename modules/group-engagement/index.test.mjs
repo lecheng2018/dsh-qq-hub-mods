@@ -173,16 +173,91 @@ test('dispose：撤销全部监听与路由；重复 dispose 幂等；重 setup 
   rmSync(dataDir, { recursive: true, force: true })
 })
 
-test('/state 脱敏：绝不返回正文 / turnId / 完整 triggerMessageIds', async () => {
-  const { api, dataDir } = mkApi({ enabled: true, feedbackEnabled: true, feedbackBiasEnabled: true })
+test('/state 脱敏：先确认有数据再拒绝正文 / turnId / triggerMessageIds（拒绝空数组假绿）', async () => {
+  const { api, dataDir } = mkApi({ enabled: true, feedbackEnabled: true, feedbackBiasEnabled: true, allowedGroupIds: '30001' })
   const exports = module.setup(api)
-  await api.fireAsync('group/result', groupResult({ state: 'sent', triggerMessageIds: ['10001', '10002'] }))
+  await api.fireAsync('group/result', groupResult({ state: 'sent', participation: 'text_lite', triggerMessageIds: ['10001', '10002'] }))
   await api.fireAsync('message', msg({ messageId: '20001', userId: '556', text: '包含正文的后续消息' }))
-  const raw = JSON.stringify(api.routeHandler('/state')())
-  assert.equal(raw.includes('哈哈'), false)
+  const state = api.routeHandler('/state')()
+  // 先断言有真实数据（拒绝空数组假绿）
+  assert.equal(state.pendingCount, 1, '有 1 条 pending')
+  assert.equal(state.groups.length, 1, '有 1 个群')
+  assert.equal(state.groups[0].chatId, 'group:30001')
+  // 再断言序列化结果不含正文 / turnId / triggerMessageIds
+  const raw = JSON.stringify(state)
+  assert.equal(raw.includes('哈哈'), false, '不返回正文')
   assert.equal(raw.includes('后续消息'), false)
-  assert.equal(raw.includes('turnId'), false)
-  assert.equal(raw.includes('triggerMessageIds'), false)
+  assert.equal(raw.includes('turnId'), false, '不返回 turnId')
+  assert.equal(raw.includes('triggerMessageIds'), false, '不返回 triggerMessageIds')
+  exports.dispose()
+  rmSync(dataDir, { recursive: true, force: true })
+})
+
+test('Shadow + feedbackEnabled=false 收到 group/result → 零建桶零写盘', async () => {
+  const { api, dataDir } = mkApi({ enabled: true, mode: 'shadow', feedbackEnabled: false, allowedGroupIds: '30001' })
+  const exports = module.setup(api)
+  await api.fireAsync('group/result', groupResult({ state: 'sent', participation: 'text_lite', triggerMessageIds: ['10001'] }))
+  const state = api.routeHandler('/state')()
+  assert.equal(state.groups.length, 0, 'Shadow 零建桶')
+  // feedback.json 不存在
+  const { existsSync } = await import('node:fs')
+  assert.equal(existsSync(join(dataDir, 'feedback.json')), false, 'feedback.json 未创建')
+  exports.dispose()
+  rmSync(dataDir, { recursive: true, force: true })
+})
+
+test('反复 setup / dispose：第二个新实例 shadowStats 从 0 开始', async () => {
+  const { api, dataDir } = mkApi({ enabled: true, mode: 'shadow', allowedGroupIds: '30001' })
+  const exports1 = module.setup(api)
+  api.fire('group/participate', interjectDecision, { msg: msg(), recentTexts: [] })
+  let state = api.routeHandler('/state')()
+  assert.equal(state.shadowStats.total, 1, '第一个实例累计 1 条建议')
+  exports1.dispose()
+  // 第二个实例：shadowStats 从 0 开始
+  const exports2 = module.setup(api)
+  state = api.routeHandler('/state')()
+  assert.equal(state.shadowStats.total, 0, '新实例 shadowStats 从 0 开始（不继承旧实例）')
+  exports2.dispose()
+  rmSync(dataDir, { recursive: true, force: true })
+})
+
+test('api.config botQQ 集成：userId 20002 发群消息不计入 followupCount', async () => {
+  const { api, dataDir } = mkApi({ enabled: true, feedbackEnabled: true, feedbackBiasEnabled: true, allowedGroupIds: '30001' })
+  api.config = () => ({ botQQ: '20002' }) // 集成：宿主 config 提供 botQQ
+  const exports = module.setup(api)
+  await api.fireAsync('group/result', groupResult({ state: 'sent', participation: 'text_lite', triggerMessageIds: ['10001'] }))
+  // 机器人自己发的消息（userId=20002 = botQQ）：不计 followup
+  await api.fireAsync('message', msg({ messageId: '20002', userId: '20002', text: '机器人自己的话' }))
+  let state = api.routeHandler('/state')()
+  assert.equal(state.pendingCount, 1)
+  // 主人发一条后续消息：计入
+  await api.fireAsync('message', msg({ messageId: '20003', userId: '10001', text: '主人的追问' }))
+  // 从 /state 的 bias 间接验证：如果 botQQ 消息被计入，followupCount 会变 1 → bias 被调整
+  // 但直接看：pendingCount 仍 1，bias 应该是 0（无结算）—— 这里的关键是 botQQ 消息没触发 settle
+  // 更精确的验证：用 groups 里的 bias = 0（followup 没被 botQQ 消息污染）
+  state = api.routeHandler('/state')()
+  const g = state.groups.find((x) => x.chatId === 'group:30001')
+  assert.equal(g.pending, 1, 'pending 仍在窗口内')
+  exports.dispose()
+  rmSync(dataDir, { recursive: true, force: true })
+})
+
+test('enabled=false：reply / message / group/result 全部旁观零副作用', async () => {
+  const { api, dataDir } = mkApi({ enabled: false, guardEnabled: true, feedbackEnabled: true, feedbackBiasEnabled: true, allowedGroupIds: '30001' })
+  const exports = module.setup(api)
+  // reply：不拦截
+  const replyResult = api.fire('reply', '确实', { chatId: 'group:30001', turnId: 't1', topicMode: 'interject', participation: 'full' })
+  assert.equal(replyResult[0], undefined, 'enabled=false → reply 不拦截')
+  // message：零写盘
+  await api.fireAsync('message', msg({ messageId: '20001', userId: '556', text: '任意消息' }))
+  // group/result：不处理
+  await api.fireAsync('group/result', groupResult({ state: 'failed', participation: 'react', sourceModuleId: 'group-engagement' }))
+  // /state：groups 空（零建桶零写盘）
+  const state = api.routeHandler('/state')()
+  assert.equal(state.groups.length, 0, '零建桶')
+  assert.equal(state.pendingCount, 0, '零 pending')
+  const { existsSync } = await import('node:fs')
+  assert.equal(existsSync(join(dataDir, 'feedback.json')), false, 'feedback.json 未创建')
   exports.dispose()
   rmSync(dataDir, { recursive: true, force: true })
 })

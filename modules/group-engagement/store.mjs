@@ -29,7 +29,6 @@ const realFsOps = {
 const defaultBucket = () => ({
   pending: [],
   recentResultKeys: [],
-  reactResultKeys: [],
   recentTurnIds: [],
   resultCounts: {},
   feedbackCounts: {},
@@ -69,7 +68,7 @@ function sanitizeBucket(raw) {
       if (clean) bucket.pending.push(clean)
     }
   }
-  for (const key of ['recentResultKeys', 'reactResultKeys', 'recentTurnIds']) {
+  for (const key of ['recentResultKeys', 'recentTurnIds']) {
     if (Array.isArray(raw[key])) bucket[key] = raw[key].filter((v) => typeof v === 'string' && v)
   }
   for (const key of COUNT_FIELDS) {
@@ -196,7 +195,7 @@ export function createGroupEngagementStore(filePath, {
       }
       // 上限淘汰
       if (bucket.pending.length > maxPendingPerGroup) bucket.pending = bucket.pending.slice(-maxPendingPerGroup)
-      for (const key2 of ['recentResultKeys', 'reactResultKeys', 'recentTurnIds']) {
+      for (const key2 of ['recentResultKeys', 'recentTurnIds']) {
         if (bucket[key2].length > maxRecentKeysPerGroup) bucket[key2] = bucket[key2].slice(-maxRecentKeysPerGroup)
       }
       bucket.pending = bucket.pending.map((p) => sanitizePending(p)).filter(Boolean)

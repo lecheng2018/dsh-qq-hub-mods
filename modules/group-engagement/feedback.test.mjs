@@ -231,17 +231,24 @@ test('botId 传函数：实时排除机器人自发消息', async () => {
   await store.dispose()
 })
 
-test('seenMessageIds 跨群超过 maxGroups：淘汰最旧插入的群键', async () => {
+test('seenMessageIds 跨群超过 maxGroups：淘汰最旧群键后同 messageId 重新计数', async () => {
   const store = await mkStore(memoryFs().ops)
   const fb = await mkEngine(store, { maxGroups: 2 })
-  // 三个群各来一条消息（无 pending → 不建桶），seenMessageIds 只保留最近 2 个群
+  const now = Date.now()
+  // 三个群各建 1 条 live pending（expiresAt > now）
+  fb.onGroupResult(result({ turnId: 'p1', chatId: 'group:30001', triggerMessageIds: [], at: now }))
+  fb.onGroupResult(result({ turnId: 'p2', chatId: 'group:30002', triggerMessageIds: [], at: now }))
+  fb.onGroupResult(result({ turnId: 'p3', chatId: 'group:30003', triggerMessageIds: [], at: now }))
+  // 三个群各发一条消息进入 seenMessageIds（30001 被淘汰）
   await fb.onMessage(message({ chatId: 'group:30001', messageId: '20001', userId: '556' }))
   await fb.onMessage(message({ chatId: 'group:30002', messageId: '20002', userId: '557' }))
   await fb.onMessage(message({ chatId: 'group:30003', messageId: '20003', userId: '558' }))
-  // 30001 的消息再来一次：已被淘汰 → 仍零写盘、零建桶（不会被当成重复而走计数路径）
-  assert.equal(fb.onMessage(message({ chatId: 'group:30001', messageId: '20001', userId: '556' })), undefined)
+  // 30001 的同 messageId 再来：群键已被淘汰 → 重新计数（证明淘汰代码路径真实执行）
+  fb.onMessage(message({ chatId: 'group:30001', messageId: '20001', userId: '556' }))
   await store.flush()
-  assert.equal(store.groupIds().length, 0, '无 pending 的群始终零建桶')
+  // 验证：30001 的 pending（p1）followupCount ≥ 2（第一次 1 + 淘汰后重计 1 = 2）
+  const b1 = store.getBucket('group:30001')
+  assert.ok(Number(b1.pending[0]?.followupCount) >= 2, `同 messageId 跨群淘汰后重新计数（实际 ${b1.pending[0]?.followupCount}）`)
   await store.dispose()
 })
 
@@ -282,16 +289,27 @@ test('REACT 账收口：unknown 恰好 +1（participation 过滤）；同 turnId
   await store.dispose()
 })
 
-test('REACT 熔断账：onReactResult 独立去重（不与 recentResultKeys 串扰）', async () => {
+
+test('feedbackEnabled=false：本模块 REACT failed/unknown/sent 熔断账仍按 recentResultKeys 去重记录且不建 pending', async () => {
   const store = await mkStore(memoryFs().ops)
-  const fb = await mkEngine(store)
-  const reactResult = (turnId) => result({ turnId, state: 'failed', participation: 'react', sourceModuleId: 'group-engagement' })
-  // feedback 层先写 recentResultKeys（模拟 index.mjs 先调 onGroupResult 再调 onReactResult 的真实顺序）
-  fb.onGroupResult(reactResult('rr1'))
-  fb.onReactResult(reactResult('rr1')) // 熔断账用独立 reactResultKeys：不会被 recentResultKeys 误判重复
+  const fb = await mkEngine(store, { feedbackEnabled: false })
+  fb.onGroupResult(result({ turnId: 'rc-f1', state: 'failed', participation: 'react', sourceModuleId: 'group-engagement', topicMode: 'interject', triggerMessageIds: ['10001'] }))
+  fb.onGroupResult(result({ turnId: 'rc-u1', state: 'unknown', participation: 'react', sourceModuleId: 'group-engagement', topicMode: 'interject', triggerMessageIds: ['10001'] }))
+  fb.onGroupResult(result({ turnId: 'rc-s1', state: 'sent', participation: 'react', sourceModuleId: 'group-engagement', topicMode: 'interject', triggerMessageIds: ['10001'] }))
   await store.flush()
-  let bucket = store.getBucket('group:30001')
-  assert.equal(bucket.consecutiveFailures, 1, '熔断账记到 1（未被 recentResultKeys 吞掉）')
-  assert.equal(bucket.reactResultKeys.length, 1)
+  const bucket = store.getBucket('group:30001')
+  assert.equal(bucket.pending.length, 0, 'feedbackEnabled=false 不建 pending')
+  assert.equal(bucket.consecutiveFailures, 0, 'sent 重置连败（failed 记 1 → sent 清零）')
+  assert.equal(bucket.reactUnknownCount, 1, 'unknown 记谨慎计数')
+  assert.ok(Number(bucket.lastReactAt) > 0, 'sent 更新 lastReactAt')
+  assert.equal(bucket.resultCounts.failed, 1)
+  assert.equal(bucket.resultCounts.unknown, 1)
+  assert.equal(bucket.resultCounts.sent, 1)
+  // 同 turnId 去重：重复结果零副作用（连败已被 sent 清零且去重不重新累加）
+  fb.onGroupResult(result({ turnId: 'rc-f1', state: 'failed', participation: 'react', sourceModuleId: 'group-engagement', topicMode: 'interject', triggerMessageIds: ['10001'] }))
+  await store.flush()
+  const b2 = store.getBucket('group:30001')
+  assert.equal(b2.resultCounts.failed, 1, '去重后不重复计数')
+  assert.equal(b2.consecutiveFailures, 0, '去重后不重复连败（sent 已清零且去重不再累加）')
   await store.dispose()
 })

@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs'
 const panelSrc = readFileSync(new URL('./panel.js', import.meta.url), 'utf8')
 
 function mkHarness({ stateResponse, immediate = true } = {}) {
+  const callLog = []
   const stateSlots = [] // 按调用序复用（真实 React 语义：重渲染时 hooks 按序取回同一槽）
   let hookIndex = 0
   let setCallCount = 0
@@ -31,6 +32,7 @@ function mkHarness({ stateResponse, immediate = true } = {}) {
   // call：immediate 立即返回；否则返回受控 deferred（等测试手动放行）
   let release = null
   const call = async (path) => {
+    callLog.push(path)
     if (immediate) return stateResponse
     return new Promise((resolve) => { release = () => resolve(stateResponse) })
   }
@@ -50,6 +52,7 @@ function mkHarness({ stateResponse, immediate = true } = {}) {
     setCallCount: () => setCallCount,
     timers, restoreTimers,
     getRelease: () => release,
+    callLog,
   }
 }
 
@@ -71,6 +74,21 @@ test('panel.js：new Function 可求值并返回组件函数；挂载即拉取 /
   assert.ok(json.includes('群参与分级'), '渲染标题')
   assert.ok(json.includes('Shadow 建议'), '渲染建议统计')
   assert.ok(json.includes('覆盖群'), '渲染群计数汇总')
+  // 递归遍历渲染树：不含任何 button / input / 写操作交互节点
+  const interactive = []
+  const walk = (node) => {
+    if (!node || typeof node !== 'object') return
+    if (node.type && /button|input|textarea|select|form/i.test(String(node.type))) interactive.push(String(node.type))
+    if (node.props && typeof node.props === 'object') {
+      if (node.props.onClick) interactive.push('onClick')
+      if (node.props.onChange) interactive.push('onChange')
+    }
+    if (Array.isArray(node.children)) for (const child of node.children) walk(child)
+  }
+  walk(tree2)
+  assert.deepEqual(interactive, [], '渲染树无 button / input / 写操作交互节点')
+  // call 仅一次且路径恒为 /state
+  assert.deepEqual(harness.callLog, ['/state'], `call 恰好一次且路径为 /state（实际 ${JSON.stringify(harness.callLog)}）`)
   harness.restoreTimers()
 })
 
