@@ -110,17 +110,22 @@ test('unknown 谨慎计数 / sent 清零连败并更新 lastReactAt', async () =
   rmSync(dataDir, { recursive: true, force: true })
 })
 
-test('质量门： meaningless/重复 → null；group/result sent/partial 进缓存、其余清候选', async () => {
+test('质量门： meaningless/重复 → null；group/result sent/partial 进缓存、其余清候选（feedbackEnabled=false 的文本回合）', async () => {
+  // 真实文本回合：participation='full'（不能借默认的 'react' 命中 isSelfReact 早退路径，
+  // 否则测不到「feedbackEnabled=false 时质量门终态是否真被推进」这一顺序回归）。
   const { api, dataDir } = mkApi({ enabled: true, guardEnabled: true, allowedGroupIds: '30001' })
   const exports = module.setup(api)
   const info = { chatId: 'group:30001', turnId: 't1', topicMode: 'interject', participation: 'full' }
   assert.equal(api.fire('reply', '确实', info)[0], null)
   assert.equal(api.fire('reply', '这是一条有实际内容的插话句子。', info)[0], undefined)
-  await api.fireAsync('group/result', groupResult({ state: 'sent' }))
-  // 已进缓存 → 同文本再插话被拦
+  await api.fireAsync('group/result', groupResult({ state: 'sent', participation: 'full' }))
+  // 已进缓存 → 同文本再插话被拦（若 guard.onGroupResult 被 feedback 门控挡在后面，此处会漏拦）
   assert.equal(api.fire('reply', '这是一条有实际内容的插话句子。', info)[0], null, 'sent 后同文本判重')
+  // 零写盘：feedbackEnabled=false 不得因质量门推进而建桶写盘
+  const { existsSync } = await import('node:fs')
+  assert.equal(existsSync(join(dataDir, 'feedback.json')), false, '质量门终态推进不触发 feedback.json')
   // skipped 终态不清缓存也不污染
-  await api.fireAsync('group/result', groupResult({ turnId: 't2', state: 'skipped' }))
+  await api.fireAsync('group/result', groupResult({ turnId: 't2', state: 'skipped', participation: 'full' }))
   exports.dispose()
   rmSync(dataDir, { recursive: true, force: true })
 })
@@ -221,23 +226,28 @@ test('反复 setup / dispose：第二个新实例 shadowStats 从 0 开始', asy
   rmSync(dataDir, { recursive: true, force: true })
 })
 
-test('api.config botQQ 集成：userId 20002 发群消息不计入 followupCount', async () => {
-  const { api, dataDir } = mkApi({ enabled: true, feedbackEnabled: true, feedbackBiasEnabled: true, allowedGroupIds: '30001' })
+test('api.config botQQ 集成：botQQ 消息不计入 followupCount（结算实证 connected 而非 extended）', async () => {
+  // 窗口设 1000ms，发完两条消息后等窗口过期再触发结算：
+  // 若 botQQ 消息被误计入，followupCount 会是 2 → 结算成 extended；正确的是只有主人 1 条 → connected。
+  const { api, dataDir } = mkApi({ enabled: true, feedbackEnabled: true, feedbackBiasEnabled: true, feedbackWindowMs: 1000, allowedGroupIds: '30001' })
   api.config = () => ({ botQQ: '20002' }) // 集成：宿主 config 提供 botQQ
   const exports = module.setup(api)
-  await api.fireAsync('group/result', groupResult({ state: 'sent', participation: 'text_lite', triggerMessageIds: ['10001'] }))
+  await api.fireAsync('group/result', groupResult({ state: 'sent', participation: 'text_lite', triggerMessageIds: ['10001'], at: Date.now() }))
+  let state = api.routeHandler('/state')()
+  assert.equal(state.pendingCount, 1, 'pending 已建')
   // 机器人自己发的消息（userId=20002 = botQQ）：不计 followup
   await api.fireAsync('message', msg({ messageId: '20002', userId: '20002', text: '机器人自己的话' }))
-  let state = api.routeHandler('/state')()
-  assert.equal(state.pendingCount, 1)
-  // 主人发一条后续消息：计入
+  // 主人发一条后续消息：计入（followupCount=1, distinctSpeakers=1）
   await api.fireAsync('message', msg({ messageId: '20003', userId: '10001', text: '主人的追问' }))
-  // 从 /state 的 bias 间接验证：如果 botQQ 消息被计入，followupCount 会变 1 → bias 被调整
-  // 但直接看：pendingCount 仍 1，bias 应该是 0（无结算）—— 这里的关键是 botQQ 消息没触发 settle
-  // 更精确的验证：用 groups 里的 bias = 0（followup 没被 botQQ 消息污染）
+  state = api.routeHandler('/state')()
+  assert.equal(state.groups.find((x) => x.chatId === 'group:30001').pending, 1, '窗口内 pending 仍在')
+  await new Promise((r) => setTimeout(r, 1100)) // 越过 feedbackWindowMs
+  api.fireTimers() // api.every 的定期结算（桩手动触发）
   state = api.routeHandler('/state')()
   const g = state.groups.find((x) => x.chatId === 'group:30001')
-  assert.equal(g.pending, 1, 'pending 仍在窗口内')
+  assert.equal(state.pendingCount, 0, '结算后 pending 出列')
+  assert.equal(g.feedbackCounts.connected, 1, '只有主人 1 条后续 → connected')
+  assert.equal(g.feedbackCounts.extended, undefined, 'botQQ 消息未计入 → 不出现 extended')
   exports.dispose()
   rmSync(dataDir, { recursive: true, force: true })
 })

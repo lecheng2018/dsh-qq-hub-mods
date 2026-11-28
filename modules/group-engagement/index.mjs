@@ -156,8 +156,10 @@ export default {
       return feedback.onMessage(msg)
     }))
 
-    // ---- group/result：REACT 熔断账 + 质量门终态 + 反馈观察 ----
-    // Shadow + feedbackEnabled=false 收到普通 group/result → 零建桶零写盘。
+    // ---- group/result：质量门终态 + REACT 熔断账 + 反馈观察 ----
+    // 质量门终态推进（guard.onGroupResult）是纯内存操作、零写盘，必须排在 feedback 门控之前：
+    // feedbackEnabled=false 的文本插话同样要把 reply 阶段候选转进「已发送」缓存，否则同群判重失效。
+    // 其后 Shadow + feedbackEnabled=false 收到普通 group/result → 零建桶零写盘；
     // 仅 feedbackEnabled 或本模块 REACT 终态才调用引擎（REACT 熔断账与 pending、
     // 结果计数在同一次 mutate 内按 recentResultKeys 去重完成）。
     offs.push(api.on('group/result', (result) => {
@@ -167,8 +169,8 @@ export default {
       const groupId = groupOf({ chatId: result.chatId })
       if (!normalizeAllowedGroupIds(s.allowedGroupIds).includes(groupId)) return undefined
       const isSelfReact = result.participation === 'react' && result.sourceModuleId === 'group-engagement'
-      if (s.feedbackEnabled !== true && !isSelfReact) return // Shadow 纯旁观：零写盘
       guard.onGroupResult(result)
+      if (s.feedbackEnabled !== true && !isSelfReact) return // Shadow 纯旁观：零写盘
       // 一次回调一次记账：onGroupResult（计数+pending+REACT 熔断账，同 mutate 同 dedupeKey）
       feedback.onGroupResult(result)
       if (isSelfReact) {
