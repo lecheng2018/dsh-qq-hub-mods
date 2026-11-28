@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generatedAt": "2026-11-28T19:10:08.337Z",
+  "generatedAt": "2026-11-28T19:32:56.889Z",
   "assetsBase": "https://github.com/lecheng2018/dsh-qq-hub-mods/releases/download/",
   "modules": [
     {
@@ -179,7 +179,7 @@
     {
       "id": "group-engagement",
       "name": "群参与分级",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "description": "群插话参与分级（Shadow/TEXT_LITE/REACT/FULL）：轻量评分决定插话形态，宿主执行、插件只声明。默认 Shadow 零副作用，数据按群隔离且有界。",
       "category": "tool",
       "tags": [
@@ -200,10 +200,10 @@
         "panel"
       ],
       "replacesBuiltin": false,
-      "path": "group-engagement-v1.0.0/group-engagement.zip",
-      "sha256": "729b93b4b7381c5688bed73ff047a6a1d26b03b6b2a67f2be850f5a24dd176c5",
-      "size": 25686,
-      "commit": "a35d15b222823bc0e6d1dec66c6eda74106886d1"
+      "path": "group-engagement-v1.1.0/group-engagement.zip",
+      "sha256": "8a32a7c25b8982631bcbcf9dabc941a3c6e55677203245192b98ca3b418985ff",
+      "size": 26786,
+      "commit": "9e1e394af445c408c609be118a54c50b97850776"
     },
     {
       "id": "group-topic-boundary",
