@@ -7,10 +7,20 @@
 ## 宿主版本门槛
 
 本模块依赖宿主的 `group/participate` 声明式钩子、`reply` / `reply/items` 钩子的回合身份
-字段（`turnId` / `topicMode` / `participation`）与 `group/result` 终态事件。这些能力随宿主
-Batch 1/2 版本发布；**`module.json.minPluginVersion` 将在宿主正式发布后按真实版本钉定
-（本版本暂不填写）**。在旧宿主上：`group/participate` 与 `group/result` 不会触发，质量门
-因缺 `info.topicMode` 自动跳过——模块处于完全旁观状态，禁止手动改成直接发送版本。
+字段（`turnId` / `topicMode` / `participation` / `triggerMessageIds`）与 `group/result`
+终态事件（`participation` / `sourceModuleId` / `deliveryId` / 稳定 `reason` 短代码）。
+
+- 契约钉定宿主：`dsh-qq-hub@b66f16851fd125b05100ddaefdc5e6293ddc0f05`（`origin/main`；
+  同一提交记录在仓库 `.github/host-contract.json`，两处必须一致）。
+- **`module.json.minPluginVersion` 暂不填写**：宿主 `package.json.version` 仍停在 `1.5.3`，
+  但公开 tag `v1.5.3`（`e657378`）是**不含** `group/participate`、`group/result` 等新钩子的
+  旧版本。写上 `1.5.3` 会让商店把本模块放行给旧宿主安装，结果功能全哑。等宿主为新 `main`
+  打出新正式版本号后，再按该版本补齐 `minPluginVersion`。
+- 发布门禁：`node scripts/host-contract.mjs --strict` 会在该宿主快照上装载**本仓真实模块文件**
+  （不是 mock），跑 `tests/contract/host-contract.contract.mjs` 的 T4.1 组用例。
+
+在旧宿主上：`group/participate` 与 `group/result` 不会触发，质量门因缺 `info.topicMode`
+自动跳过——模块处于完全旁观状态，禁止手动改成直接发送版本。
 
 ## 参与级别
 
@@ -79,6 +89,28 @@ REACT 的 `sent` 只表示宿主网关接受了调用，**不代表所有 QQ 客
 - `set_msg_emoji_like` 在部分网关实现可能返回失败或无回执（unknown）——已按不重试、不补发
   处理，视觉结果仍需真机确认。
 - 评分阈值的误杀率 / 漏发率没有真机统计，全部阈值需要 Shadow 样本校准。
+
+## 真机验收矩阵（Batch 4）
+
+仓库门禁只能证明「真实宿主源码 + 内存网关替身」。下面 10 项必须在装有 NapCat / OneBot 的
+真实实例上逐条记录网关调用、Outbox `state`、台账与 QQ 客户端可见结果；**本轮全部未执行**：
+当前环境没有可用的真实 QQ 账号与 NapCat 实例，也不允许用内存替身冒充真机结论。
+
+| # | 场景 | 期望 | 网关 / 台账 / 客户端记录 | 状态 |
+| --- | --- | --- | --- | --- |
+| 1 | 正常 REACT | 同一 `messageId` 只调用一次 `set_msg_emoji_like`；客户端是否单独显示 | — | 未执行 |
+| 2 | 网关明确不支持 | `failed`，零文本 fallback，达阈值后熔断暂停 | — | 未执行 |
+| 3 | 超时 / 结果未知 | `unknown`，零重试、零重复表情 | — | 未执行 |
+| 4 | `dryRun` | `cancelled`，零真实动作 | — | 未执行 |
+| 5 | 总开关关闭 | `cancelled`，零真实动作 | — | 未执行 |
+| 6 | 排队期间撤权 | `cancelled`，零真实动作 | — | 未执行 |
+| 7 | 合并多个 REACT | 只对最新锚点执行一次 | — | 未执行 |
+| 8 | `must` / `engaged` | 保持文本 FULL，不降级成表情 | — | 未执行 |
+| 9 | `unknown` 后重启 | 不重发，按 WAL / 台账恢复为 `unknown` | — | 未执行 |
+| 10 | RPC 成功但客户端不显示 | 只能记「网关接受、视觉呈现未通过」；`reactEnabled` 保持默认关闭 | — | 未执行 |
+
+结论口径：第 1～10 项完成前，本模块只能声明 Shadow / guard / TEXT_LITE 可用，
+**不得声明「REACT 已生产可用」**。
 
 ## 灰度步骤（任何一步出现误杀 / 重复 / 跨群 / 状态虚报，退回上一档）
 

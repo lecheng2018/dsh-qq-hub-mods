@@ -49,7 +49,7 @@ function groupOf(msg) {
 export default {
   id: 'group-engagement',
   name: '群参与分级',
-  version: '1.0.0',
+  version: '1.1.0',
   api: 1,
   description: '群插话参与分级：Shadow 只记录建议，TEXT_LITE 收紧分条，REACT 声明由宿主发表情（本模块零直接发送）。',
   panel: 'panel.js',
