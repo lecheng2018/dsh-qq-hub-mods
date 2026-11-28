@@ -8,8 +8,11 @@
 
 - owner: `lecheng2018`
 - repo: `dsh-qq-hub`
-- sha: `9e3a1e2c4b8b13fc32fc38e9cbf6774a26b8f1ef`（宿主 `package.json` 版本 `1.5.3`）
-- hostVersion: `1.5.3` — 同时是 `modules/group-engagement/module.json` 的 `minPluginVersion`
+- sha: `b66f16851fd125b05100ddaefdc5e6293ddc0f05`（`origin/main`，含 Batch 1 / Batch 2）
+- 宿主版本号：`package.json.version` 仍是 `1.5.3` 且**尚未为新代码发正式版**；公开 tag `v1.5.3`
+  （`e657378`）是**不含**群参与新钩子的旧版本。因此 `modules/group-engagement/module.json`
+  **不写** `minPluginVersion`，待宿主为新 main 打出新版本号后再按该版本钉定（写 `1.5.3`
+  会让商店放行旧宿主安装本模块，功能全哑）。
 
 执行环境要求 Node `>=22.13.0`。宿主仓库不在本仓时，脚本会用 `git` 将该 SHA 拉到独立临时目录；临时目录在进程结束后删除。已有本地宿主可通过 `HOST_REPO_DIR` 提供。
 

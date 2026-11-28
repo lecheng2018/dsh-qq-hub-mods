@@ -10,8 +10,12 @@
 字段（`turnId` / `topicMode` / `participation` / `triggerMessageIds`）与 `group/result`
 终态事件（`participation` / `sourceModuleId` / `deliveryId` / 稳定 `reason` 短代码）。
 
-- `module.json.minPluginVersion` = `1.5.3`：钉定宿主 `dsh-qq-hub@9e3a1e2c4b8b13fc32fc38e9cbf6774a26b8f1ef`
-  （同一提交记录在仓库 `.github/host-contract.json`，两处必须一致）。
+- 契约钉定宿主：`dsh-qq-hub@b66f16851fd125b05100ddaefdc5e6293ddc0f05`（`origin/main`；
+  同一提交记录在仓库 `.github/host-contract.json`，两处必须一致）。
+- **`module.json.minPluginVersion` 暂不填写**：宿主 `package.json.version` 仍停在 `1.5.3`，
+  但公开 tag `v1.5.3`（`e657378`）是**不含** `group/participate`、`group/result` 等新钩子的
+  旧版本。写上 `1.5.3` 会让商店把本模块放行给旧宿主安装，结果功能全哑。等宿主为新 `main`
+  打出新正式版本号后，再按该版本补齐 `minPluginVersion`。
 - 发布门禁：`node scripts/host-contract.mjs --strict` 会在该宿主快照上装载**本仓真实模块文件**
   （不是 mock），跑 `tests/contract/host-contract.contract.mjs` 的 T4.1 组用例。
 
