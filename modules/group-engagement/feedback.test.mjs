@@ -10,13 +10,21 @@ async function mkStore(fsOps, errors = []) {
   const { createGroupEngagementStore } = await import('./store.mjs')
   return createGroupEngagementStore(FILE, { onError: (m) => errors.push(m), fsOps })
 }
-const mkEngine = async (store, over = {}) => {
+const mkEngine = async (store, over = {}, engineOver = {}) => {
   const { createFeedbackEngine } = await import('./feedback.mjs')
-  return createFeedbackEngine({ store, settings: () => ({ feedbackWindowMs: 180000, feedbackBiasStep: 0.02, feedbackBiasLimit: 0.1, feedbackBiasEnabled: true, maxRecentTurnIdsPerGroup: 128, ...over }), enabled: true })
+  return createFeedbackEngine({ store, settings: () => ({ feedbackWindowMs: 180000, feedbackBiasStep: 0.02, feedbackBiasLimit: 0.1, feedbackBiasEnabled: true, maxRecentTurnIdsPerGroup: 128, maxPendingPerGroup: 32, maxGroups: 200, reactFailureCircuit: 3, reactCircuitPauseMs: 600000, feedbackEnabled: true, ...over }), ...engineOver })
 }
 const memoryFs = (initial = {}) => {
   const files = new Map(Object.entries(initial))
-  return { existsSync: (p) => files.has(String(p)), readFileSync: (p) => files.get(String(p)), writeFileSync: (p, t) => files.set(String(p), t), renameSync: (a, b) => { files.set(String(b), files.get(String(a))); files.delete(String(a)) }, mkdirSync: () => {} }
+  let writes = 0
+  const ops = {
+    existsSync: (p) => files.has(String(p)),
+    readFileSync: (p) => files.get(String(p)),
+    writeFileSync: (p, t) => { writes += 1; files.set(String(p), t) },
+    renameSync: (a, b) => { files.set(String(b), files.get(String(a))); files.delete(String(a)) },
+    mkdirSync: () => {},
+  }
+  return { ops, files, writeCount: () => writes }
 }
 const result = (over = {}) => ({
   turnId: 't1', chatId: 'group:30001', topicMode: 'interject', participation: 'text_lite',
@@ -26,7 +34,7 @@ const result = (over = {}) => ({
 const message = (over = {}) => ({ chatId: 'group:30001', messageId: '20001', userId: '555', ...over })
 
 test('group/result 去重：同一条结果绝不重复结算', async () => {
-  const store = await mkStore(memoryFs())
+  const store = await mkStore(memoryFs().ops)
   const fb = await mkEngine(store)
   fb.onGroupResult(result())
   fb.onGroupResult(result())
@@ -39,10 +47,11 @@ test('group/result 去重：同一条结果绝不重复结算', async () => {
 })
 
 test('pending 创建规则：仅 sent/partial + interject；failed/unknown/cancelled/skipped 只计数', async () => {
-  const store = await mkStore(memoryFs())
+  const store = await mkStore(memoryFs().ops)
   const fb = await mkEngine(store)
   fb.onGroupResult(result({ turnId: 'f1', state: 'failed' }))
-  fb.onGroupResult(result({ turnId: 'u1', state: 'unknown' }))
+  fb.onGroupResult(result({ turnId: 'u1', state: 'unknown', participation: 'react', sourceModuleId: 'group-engagement' }))
+  fb.onGroupResult(result({ turnId: 'u2', state: 'unknown', participation: 'full', sourceModuleId: 'core' })) // 文本回合 unknown
   fb.onGroupResult(result({ turnId: 'c1', state: 'cancelled', topicMode: 'must' }))
   fb.onGroupResult(result({ turnId: 's1', state: 'skipped', topicMode: 'must' }))
   fb.onGroupResult(result({ turnId: 'm1', topicMode: 'must' })) // sent 但 must：不建 pending
@@ -50,16 +59,16 @@ test('pending 创建规则：仅 sent/partial + interject；failed/unknown/cance
   const bucket = store.getBucket('group:30001')
   assert.equal(bucket.pending.length, 0, '非 sent/partial+interject 一律不建 pending')
   assert.equal(bucket.resultCounts.failed, 1)
-  assert.equal(bucket.resultCounts.unknown, 1)
+  assert.equal(bucket.resultCounts.unknown, 2)
   assert.equal(bucket.resultCounts.cancelled, 1)
   assert.equal(bucket.resultCounts.skipped, 1)
   assert.equal(bucket.resultCounts.sent, 1, 'must 的 sent 只计数')
-  assert.equal(bucket.reactUnknownCount, 1, 'unknown 额外谨慎计数')
+  assert.equal(bucket.reactUnknownCount, 1, '仅 REACT 回合的 unknown 计谨慎计数；文本回合不污染')
   await store.dispose()
 })
 
 test('message 观察：同群 pending 统计 followup；始终返回 undefined；排除触发消息与重复 messageId', async () => {
-  const store = await mkStore(memoryFs())
+  const store = await mkStore(memoryFs().ops)
   const fb = await mkEngine(store)
   assert.equal(fb.onGroupResult(result({ triggerMessageIds: ['10001'] })), undefined)
   // 触发消息本身：不计 followup
@@ -81,7 +90,7 @@ test('message 观察：同群 pending 统计 followup；始终返回 undefined�
 })
 
 test('一次性结算：ignored/connected/extended；每 turnId 至多一次结算与一次 bias 调整', async () => {
-  const store = await mkStore(memoryFs())
+  const store = await mkStore(memoryFs().ops)
   const fb = await mkEngine(store)
   const now = Date.now()
   // ignored：已过期（触发消息也无法计入——过期 pending 由结算负责）
@@ -119,7 +128,7 @@ test('一次性结算：ignored/connected/extended；每 turnId 至多一次结�
 })
 
 test('bias 钳制在 ±feedbackBiasLimit；feedbackBiasEnabled=false 只统计不调整', async () => {
-  const store = await mkStore(memoryFs())
+  const store = await mkStore(memoryFs().ops)
   const fb = await mkEngine(store)
   const now = Date.now()
   // 连续 ignored 100 次 → bias 最多 -0.1
@@ -130,7 +139,7 @@ test('bias 钳制在 ±feedbackBiasLimit；feedbackBiasEnabled=false 只统计�
   assert.equal(bucket.bias, -0.1, '钳制在下限')
   await store.dispose()
 
-  const store2 = await mkStore(memoryFs())
+  const store2 = await mkStore(memoryFs().ops)
   const fb2 = await mkEngine(store2, { feedbackBiasEnabled: false })
   const now2 = Date.now()
   fb2.onGroupResult(result({ turnId: 'x1', at: now2 - 1_000_000, triggerMessageIds: [] }))
@@ -143,9 +152,9 @@ test('bias 钳制在 ±feedbackBiasLimit；feedbackBiasEnabled=false 只统计�
 })
 
 test('重启恢复：持久化的 pending 按 expiresAt 结算，不重复调 bias；未落盘事件不重放', async () => {
-  const ops = memoryFs()
+  const mfs = memoryFs()
   const errors = []
-  const store1 = await mkStore(ops, errors)
+  const store1 = await mkStore(mfs.ops, errors)
   const fb1 = await mkEngine(store1)
   const now = Date.now()
   fb1.onGroupResult(result({ turnId: 'r1', at: now - 200_000, triggerMessageIds: [] })) // 已过期但未结算
@@ -154,7 +163,7 @@ test('重启恢复：持久化的 pending 按 expiresAt 结算，不重复调 bi
   await store1.dispose()
 
   // 重启：新 store 从文件恢复 pending，新引擎按 expiresAt 结算一次
-  const store2 = await mkStore(ops)
+  const store2 = await mkStore(mfs.ops)
   assert.equal(store2.getBucket('group:30001').pending.length, 1, 'pending 从磁盘恢复')
   const fb2 = await mkEngine(store2)
   const settled = fb2.settleExpired(Date.now())
@@ -164,7 +173,7 @@ test('重启恢复：持久化的 pending 按 expiresAt 结算，不重复调 bi
   await store2.dispose()
 
   // 再次重启：recentTurnIds 已持久化 → 不重复结算、不重复调 bias
-  const store3 = await mkStore(ops)
+  const store3 = await mkStore(mfs.ops)
   const fb3 = await mkEngine(store3)
   assert.equal(fb3.settleExpired(Date.now()).length, 0, 'recentTurnIds 去重：不重复结算')
   await store3.flush()
@@ -175,12 +184,114 @@ test('重启恢复：持久化的 pending 按 expiresAt 结算，不重复调 bi
 })
 
 test('跨群隔离：另一群的 message 不计入本群 pending', async () => {
-  const store = await mkStore(memoryFs())
+  const store = await mkStore(memoryFs().ops)
   const fb = await mkEngine(store)
   fb.onGroupResult(result({ turnId: 'k1' }))
   fb.onMessage(message({ chatId: 'group:30002', messageId: '40001', userId: '556' }))
   await store.flush()
   const bucket = store.getBucket('group:30001')
   assert.equal(bucket.pending[0].followupCount, 0, '跨群消息不计 followup')
+  await store.dispose()
+})
+
+test('无 pending 群的消息：零建桶零写盘（writeFileSync 0 次）', async () => {
+  const mfs = memoryFs()
+  const store = await mkStore(mfs.ops)
+  const fb = await mkEngine(store)
+  assert.equal(fb.onMessage(message({ messageId: '20001', userId: '556' })), undefined)
+  await store.flush()
+  assert.equal(store.groupIds().includes('group:30001'), false, '无 pending 的群绝不建桶')
+  assert.equal(mfs.writeCount(), 0, `零写盘（实际 ${mfs.writeCount()} 次）`)
+  await store.dispose()
+})
+
+test('settleExpired：无过期 pending 时零写盘', async () => {
+  const mfs = memoryFs()
+  const store = await mkStore(mfs.ops)
+  const fb = await mkEngine(store)
+  const now = Date.now()
+  fb.onGroupResult(result({ turnId: 'live1', at: now })) // expiresAt = now + 180000（未过期）
+  await store.flush()
+  const writesBefore = mfs.writeCount()
+  const settled = fb.settleExpired(now + 1) // 未到过期时间
+  assert.equal(settled.length, 0)
+  await store.flush()
+  assert.equal(mfs.writeCount(), writesBefore, '无过期项零写盘')
+  await store.dispose()
+})
+
+test('botId 传函数：实时排除机器人自发消息', async () => {
+  const store = await mkStore(memoryFs().ops)
+  const fb = await mkEngine(store, {}, { botId: () => '20002' })
+  fb.onGroupResult(result({ triggerMessageIds: ['10001'] }))
+  fb.onMessage(message({ messageId: '20002', userId: '20002', self: false })) // 自发（仅 botQQ 匹配）
+  await store.flush()
+  const bucket = store.getBucket('group:30001')
+  assert.equal(bucket.pending[0].followupCount, 0, 'botQQ 匹配的自发消息被排除')
+  await store.dispose()
+})
+
+test('seenMessageIds 跨群超过 maxGroups：淘汰最旧插入的群键', async () => {
+  const store = await mkStore(memoryFs().ops)
+  const fb = await mkEngine(store, { maxGroups: 2 })
+  // 三个群各来一条消息（无 pending → 不建桶），seenMessageIds 只保留最近 2 个群
+  await fb.onMessage(message({ chatId: 'group:30001', messageId: '20001', userId: '556' }))
+  await fb.onMessage(message({ chatId: 'group:30002', messageId: '20002', userId: '557' }))
+  await fb.onMessage(message({ chatId: 'group:30003', messageId: '20003', userId: '558' }))
+  // 30001 的消息再来一次：已被淘汰 → 仍零写盘、零建桶（不会被当成重复而走计数路径）
+  assert.equal(fb.onMessage(message({ chatId: 'group:30001', messageId: '20001', userId: '556' })), undefined)
+  await store.flush()
+  assert.equal(store.groupIds().length, 0, '无 pending 的群始终零建桶')
+  await store.dispose()
+})
+
+test('maxPendingPerGroup=6：实际按 6 淘汰（不被 maxRecentTurnIdsPerGroup/4 覆盖）', async () => {
+  const store = await mkStore(memoryFs().ops)
+  const fb = await mkEngine(store, { maxPendingPerGroup: 6, maxRecentTurnIdsPerGroup: 128 })
+  const now = Date.now()
+  for (let i = 0; i < 9; i++) {
+    fb.onGroupResult(result({ turnId: `p${i}`, at: now + i, triggerMessageIds: [] }))
+  }
+  await store.flush()
+  const bucket = store.getBucket('group:30001')
+  assert.equal(bucket.pending.length, 6, `按 maxPendingPerGroup=6 淘汰（实际 ${bucket.pending.length}）`)
+  assert.equal(bucket.pending[0].turnId, 'p3', '淘汰最旧（p0~p2 出列）')
+  await store.dispose()
+})
+
+test('REACT 账收口：unknown 恰好 +1（participation 过滤）；同 turnId 重复结果零副作用', async () => {
+  const store = await mkStore(memoryFs().ops)
+  const fb = await mkEngine(store)
+  fb.onGroupResult(result({ turnId: 'u1', state: 'unknown', participation: 'react', sourceModuleId: 'group-engagement' }))
+  await store.flush()
+  let bucket = store.getBucket('group:30001')
+  assert.equal(bucket.reactUnknownCount, 1)
+  assert.equal(bucket.resultCounts.unknown, 1)
+  // 同 turnId 重复到达：去重，零副作用
+  fb.onGroupResult(result({ turnId: 'u1', state: 'unknown', participation: 'react', sourceModuleId: 'group-engagement' }))
+  await store.flush()
+  bucket = store.getBucket('group:30001')
+  assert.equal(bucket.reactUnknownCount, 1, '重复结果零副作用')
+  assert.equal(bucket.resultCounts.unknown, 1)
+  // 文本回合 unknown：不污染 reactUnknownCount
+  fb.onGroupResult(result({ turnId: 'u2', state: 'unknown', participation: 'full', sourceModuleId: 'core' }))
+  await store.flush()
+  bucket = store.getBucket('group:30001')
+  assert.equal(bucket.reactUnknownCount, 1, '文本回合 unknown 不污染 REACT 账')
+  assert.equal(bucket.resultCounts.unknown, 2)
+  await store.dispose()
+})
+
+test('REACT 熔断账：onReactResult 独立去重（不与 recentResultKeys 串扰）', async () => {
+  const store = await mkStore(memoryFs().ops)
+  const fb = await mkEngine(store)
+  const reactResult = (turnId) => result({ turnId, state: 'failed', participation: 'react', sourceModuleId: 'group-engagement' })
+  // feedback 层先写 recentResultKeys（模拟 index.mjs 先调 onGroupResult 再调 onReactResult 的真实顺序）
+  fb.onGroupResult(reactResult('rr1'))
+  fb.onReactResult(reactResult('rr1')) // 熔断账用独立 reactResultKeys：不会被 recentResultKeys 误判重复
+  await store.flush()
+  let bucket = store.getBucket('group:30001')
+  assert.equal(bucket.consecutiveFailures, 1, '熔断账记到 1（未被 recentResultKeys 吞掉）')
+  assert.equal(bucket.reactResultKeys.length, 1)
   await store.dispose()
 })

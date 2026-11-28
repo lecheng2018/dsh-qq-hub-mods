@@ -66,14 +66,28 @@ test('engage + react：声明 REACT 且 emoji 来自 settings；熔断后停声�
   const exports = module.setup(api)
   const declared = api.fire('group/participate', interjectDecision, { msg: msg(), recentTexts: [] })
   assert.deepEqual(declared[0], { level: 'react', reaction: { messageId: '10001', emojiId: '66' } })
-  // 熔断：连续 3 次 failed（sourceModuleId 必须是本模块）
-  for (let i = 0; i < 3; i++) await api.fireAsync('group/result', groupResult({ state: 'failed', deliveryId: '' }))
+  // 熔断：连续 3 次 failed（不同 turnId，sourceModuleId 必须是本模块）
+  for (let i = 0; i < 3; i++) await api.fireAsync('group/result', groupResult({ turnId: `ft${i}`, state: 'failed', deliveryId: '' }))
   const bucket = api.routeHandler('/state')()
   const g = bucket.groups.find((x) => x.chatId === 'group:30001')
   assert.equal(g.circuitUntil > Date.now(), true, '连续失败达阈值 → 熔断')
+  assert.equal(g.consecutiveFailures, 0, '熔断触发后连败清零')
   // 熔断期间不再声明 REACT
   const after = api.fire('group/participate', interjectDecision, { msg: msg(), recentTexts: [] })
   assert.notEqual(after[0]?.level, 'react', '熔断中停声明 REACT')
+  exports.dispose()
+  rmSync(dataDir, { recursive: true, force: true })
+})
+
+test('相同 turnId 的 REACT failed 重复到达：去重只计 1 次，不触发熔断', async () => {
+  const { api, dataDir } = mkApi({ enabled: true, mode: 'engage', allowedGroupIds: '30001', reactEnabled: true })
+  const exports = module.setup(api)
+  const gr = groupResult({ turnId: 'same-t', state: 'failed', deliveryId: '' })
+  for (let i = 0; i < 3; i++) await api.fireAsync('group/result', gr)
+  const state = api.routeHandler('/state')()
+  const g = state.groups.find((x) => x.chatId === 'group:30001')
+  assert.equal(g.consecutiveFailures, 1, '去重后只计 1 次失败')
+  assert.equal(g.circuitUntil, 0, '不触发熔断')
   exports.dispose()
   rmSync(dataDir, { recursive: true, force: true })
 })
@@ -97,7 +111,7 @@ test('unknown 谨慎计数 / sent 清零连败并更新 lastReactAt', async () =
 })
 
 test('质量门： meaningless/重复 → null；group/result sent/partial 进缓存、其余清候选', async () => {
-  const { api, dataDir } = mkApi({ enabled: true, guardEnabled: true })
+  const { api, dataDir } = mkApi({ enabled: true, guardEnabled: true, allowedGroupIds: '30001' })
   const exports = module.setup(api)
   const info = { chatId: 'group:30001', turnId: 't1', topicMode: 'interject', participation: 'full' }
   assert.equal(api.fire('reply', '确实', info)[0], null)
@@ -112,7 +126,7 @@ test('质量门： meaningless/重复 → null；group/result sent/partial 进�
 })
 
 test('反馈：sent/partial + interject 建 pending；message 计 followup；结算调 bias（feedbackBiasEnabled）', async () => {
-  const { api, dataDir } = mkApi({ enabled: true, feedbackEnabled: true, feedbackBiasEnabled: true, feedbackWindowMs: 1000 })
+  const { api, dataDir } = mkApi({ enabled: true, feedbackEnabled: true, feedbackBiasEnabled: true, feedbackWindowMs: 1000, allowedGroupIds: '30001' })
   const exports = module.setup(api)
   await api.fireAsync('group/result', groupResult({ state: 'sent', participation: 'text_lite', triggerMessageIds: ['10001'], at: Date.now() }))
   let state = api.routeHandler('/state')()

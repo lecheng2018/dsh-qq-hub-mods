@@ -23,6 +23,8 @@ const PURE_ACTION_RE = /^(?:[（(\*【\[][^）)\*】\]]{1,20}[）)\*】\]]|[\*][
 const AI_SELF_RE = /^(?:作为(?:一个)?AI|我是(?:一个)?(?:AI|人工智能|机器人|助手|语言模型)|本人是AI|身为AI)/i
 const TOOL_SPEAK_RE = /^(?:好的，(?:我|已)|正在(?:调用|处理|执行|生成|为您|为你|帮您|帮你)|已为您|任务完成|工具调用|解析成功|请求成功)/
 
+import { normalizeAllowedGroupIds } from './decision.mjs'
+
 const normalize = (text) => String(text || '').normalize('NFKC')
   .replace(/[\s\p{P}\p{S}]/gu, '')
   .toLowerCase()
@@ -83,13 +85,17 @@ export function createOutputGuard({ settings, enabled = true, log = { info() {},
     onReply(text, info) {
       if (disposed) return undefined
       const cfg = settingsOf()
-      if (!enabled || cfg.guardEnabled !== true) return undefined
+      // 总开关 + 质量门开关：任一关闭一律放行（回滚关 enabled 必须连质量门一起停）
+      if (!enabled || cfg.enabled !== true || cfg.guardEnabled !== true) return undefined
       const chatId = String(info?.chatId || '')
+      if (!chatId.startsWith('group:')) return undefined
+      // 群白名单：白名单外的群绝不拦截（与参与声明的生效范围一致）
+      const groupId = chatId.slice(6)
+      if (!normalizeAllowedGroupIds(cfg.allowedGroupIds).includes(groupId)) return undefined
       // 旧宿主缺 topicMode 直接跳过：不按群猜回合身份
       if (!info || typeof info.topicMode !== 'string') return undefined
       if (info.topicMode !== 'interject') return undefined
       if (info.participation === 'react') return undefined
-      if (!chatId.startsWith('group:')) return undefined
       const turnId = String(info.turnId || '')
       const kind = classifyReply(text)
       if (kind) {

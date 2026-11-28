@@ -2,7 +2,7 @@
 // 冷却、熔断、Shadow、群白名单与 bias 上下限。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { decideParticipation, pickEmojiId, normalizeAllowedGroupIds, scoreReply } from './decision.mjs'
+import { decideParticipation, pickEmojiId, normalizeAllowedGroupIds, normalizeEmojiIds, scoreReply } from './decision.mjs'
 
 const BASE_SETTINGS = {
   enabled: true,
@@ -14,6 +14,7 @@ const BASE_SETTINGS = {
   reactScoreThreshold: 0.72,
   textLiteScoreThreshold: 0.4,
   reactCooldownMs: 90000,
+  feedbackBiasEnabled: true,
   feedbackBiasLimit: 0.1,
   textLiteMaxBubbles: 1,
   textLiteMaxChars: 80,
@@ -142,4 +143,54 @@ test('scoreReply：基线 / cue / 内容排除 / 长文本', () => {
   assert.ok(scoreReply('哈哈').score > 0.7)
   assert.equal(scoreReply('这是为什么？').blocked, true)
   assert.ok(scoreReply('这个聊天的设定还挺有想法的，细节处理得不错，整体感觉超出了我的预期很多。').score < 0.4)
+})
+
+test('emojiIds 兼容面板逗号字符串；0 / 066 按宿主口径过滤；messageId 0 拒绝 REACT', () => {
+  // 面板 text 设置保存后是字符串：'66, 76' 正常参与随机选择
+  assert.deepEqual(normalizeEmojiIds('66, 76'), ['66', '76'])
+  assert.deepEqual(normalizeEmojiIds('0,066,66'), ['66'], '0 与前导零 066 被宿主口径过滤')
+  assert.equal(pickEmojiId('66, 76', () => 0), '66')
+  assert.equal(pickEmojiId('66, 76', () => 0.99), '76')
+  const r = run({ settings: { ...BASE_SETTINGS, emojiIds: '66, 76' } })
+  assert.equal(r.level, 'react', '面板字符串 emojiIds 不再瘫痪 REACT')
+  // messageId '0' / '066' / 负数按宿主口径拒绝 REACT
+  for (const bad of ['0', '066', '-1', '10001.5']) {
+    const badMsg = run({ msg: { chatId: 'group:30001', groupId: '30001', messageId: bad, text: '哈哈这个太可爱了吧' } })
+    assert.notEqual(badMsg?.level, 'react', `messageId ${bad} 必须拒绝 REACT`)
+  }
+})
+
+test('feedbackBiasEnabled=false：bias 完全不影响 score；feedbackBiasLimit=0 显式生效（不被 || 吞成 0.1）', () => {
+  // 原始分 0.5（短文本无 cue）：bias -0.1 若生效会跌破 0.5 —— 关闭后不受影响
+  const r = run({
+    msg: { chatId: 'group:30001', groupId: '30001', messageId: '10001', text: '这个聊天的设定还挺有意思' },
+    settings: { ...BASE_SETTINGS, feedbackBiasEnabled: false, textLiteScoreThreshold: 0.5 },
+    feedbackSnapshot: { bias: -0.1 },
+  })
+  assert.equal(r.level, 'text_lite', 'feedbackBiasEnabled=false → bias 不参与评分（0.5 仍达阈值）')
+  // feedbackBiasLimit 显式 0：bias 钳制为 0（不得回落 0.1）
+  const z = run({
+    msg: { chatId: 'group:30001', groupId: '30001', messageId: '10001', text: '哈哈这个聊天的设定还挺有意思的' },
+    settings: { ...BASE_SETTINGS, feedbackBiasLimit: 0 }, // 原始 0.49，limit 0 → bias 0 → 0.49 < 0.72
+    feedbackSnapshot: { bias: 0.5 },
+  })
+  assert.notEqual(z.level, 'react', 'limit 显式 0 → bias 钳为 0，不得把 0.49 拔到 0.72 阈值')
+})
+
+test('Shadow：缺 messageId / 熔断中 / 冷却中 → suggested 不为 react（硬性前置同口径）', () => {
+  const shadow = (over = {}) => run({ settings: { ...BASE_SETTINGS, mode: 'shadow' }, ...over }).suggested
+  assert.equal(shadow({ msg: { chatId: 'group:30001', groupId: '30001', messageId: '', text: '哈哈这个太可爱了吧' } }), 'text_lite', '缺 messageId → 禁 REACT')
+  assert.equal(shadow({ msg: { chatId: 'group:30001', groupId: '30001', messageId: '0', text: '哈哈这个太可爱了吧' } }), 'text_lite', 'messageId 0 → 禁 REACT')
+  assert.equal(shadow({ lastReactAt: NOW - 30_000 }), 'text_lite', '冷却中 → 禁 REACT')
+  assert.equal(shadow({ circuitUntil: NOW + 600_000 }), 'text_lite', '熔断中 → 禁 REACT')
+  assert.equal(shadow({ settings: { ...BASE_SETTINGS, mode: 'shadow', emojiIds: [] } }), 'text_lite', '表情表为空 → 禁 REACT')
+  assert.equal(shadow(), 'react', '条件全满足时建议 react')
+})
+
+test('normalizeEmojiIds：数组 / 逗号 / 中文逗号 / 空白混合分隔全部兼容', () => {
+  assert.deepEqual(normalizeEmojiIds(['66', ' 76 ']), ['66', '76'])
+  assert.deepEqual(normalizeEmojiIds('66，76'), ['66', '76'])
+  assert.deepEqual(normalizeEmojiIds('66\n76'), ['66', '76'])
+  assert.deepEqual(normalizeEmojiIds(undefined), [])
+  assert.deepEqual(normalizeEmojiIds(''), [])
 })

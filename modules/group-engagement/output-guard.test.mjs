@@ -4,7 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createOutputGuard, classifyReply } from './output-guard.mjs'
 
-const SETTINGS = { guardEnabled: true }
+const SETTINGS = { enabled: true, guardEnabled: true, allowedGroupIds: ['30001'] }
 const mk = (over = {}) => createOutputGuard({ settings: () => ({ ...SETTINGS, ...over }), log: { info() {}, warn() {} }, ...over })
 const info = (over = {}) => ({ chatId: 'group:30001', turnId: 't1', topicMode: 'interject', participation: 'text_lite', ...over })
 
@@ -22,10 +22,13 @@ test('classifyReply：五类判定', () => {
   assert.equal(classifyReply('这个设定的第二幕反转我没想到。'), null)
 })
 
-test('生效条件：guardEnabled / topicMode 缺失 / 非 interject / participation react / 私聊', () => {
+test('生效条件：enabled / guardEnabled / 群白名单 / topicMode 缺失 / 非 interject / participation react / 私聊', () => {
   const g = mk()
   const text = '第一条真实的插话内容。'
   assert.equal(g.onReply(text, info({ guardEnabled: false, turnId: 'a' })), undefined, 'guardEnabled=false 放行')
+  // 总开关 / 群白名单是 settings 级门控：单独建实例验证
+  assert.equal(mk({ enabled: false }).onReply('确实', info({ turnId: 'a2' })), undefined, '总开关 enabled=false：质量门必须一起停')
+  assert.equal(mk({ allowedGroupIds: ['30002'] }).onReply('确实', info({ turnId: 'a3' })), undefined, '白名单外群：即使 guardEnabled 也不拦')
   assert.equal(g.onReply(text, { chatId: 'group:30001', turnId: 'b' }), undefined, '旧宿主缺 topicMode → 跳过不猜')
   assert.equal(g.onReply(text, info({ topicMode: 'must', turnId: 'c' })), undefined, '非 interject 不检查')
   assert.equal(g.onReply('确实', info({ participation: 'react', turnId: 'd' })), undefined, 'react 不做质量门')

@@ -42,8 +42,6 @@ export const DEFAULT_SETTINGS = {
   maxGroups: 200,
 }
 
-const shadowStats = { total: 0, react: 0, text_lite: 0, full: 0 }
-
 function groupOf(msg) {
   return String(msg?.groupId || String(msg?.chatId || '').replace(/^group:/, ''))
 }
@@ -84,6 +82,8 @@ export default {
   setup(api) {
     const offs = []
     let disposed = false
+    // Shadow 建议计数是实例级内存状态：不同实例 / 反复 setup 与 dispose 之间零串扰，重启清零。
+    const shadowStats = { total: 0, react: 0, text_lite: 0, full: 0 }
 
     const settingsOf = () => ({ ...DEFAULT_SETTINGS, ...(api.settings() || {}) })
     // 存储上限取 setup 时的设置（改上限后重新加载模块生效）；错误走 log，绝不丢旧文件。
@@ -98,8 +98,8 @@ export default {
     const feedback = createFeedbackEngine({
       store,
       settings: settingsOf,
-      enabled: true, // 引擎内不做开关判断：group/result 与 message 入口已按 feedbackEnabled 分流
-      botId: '',
+      // 机器人 QQ 实时读取（面板改了 botQQ 立即生效），排除自发消息进入 followup 统计
+      botId: () => String((typeof api.config === 'function' ? api.config() : null)?.botQQ || ''),
     })
 
     // ---- group/participate：唯一的参与声明入口 ----
@@ -137,44 +137,39 @@ export default {
       return undefined
     }))
 
-    // ---- 插话质量门 ----
-    offs.push(api.on('reply', (text, info) => guard.onReply(text, info)))
+    // ---- 插话质量门（guard.onReply 内部再校验 enabled / guardEnabled / 群白名单）----
+    offs.push(api.on('reply', (text, info) => {
+      if (disposed) return undefined
+      const s = settingsOf()
+      if (s.enabled !== true) return undefined // 回滚关 enabled：质量门必须一起停
+      return guard.onReply(text, info)
+    }))
 
     // ---- 消息观察（反馈 followup 统计；始终返回 undefined 不接管）----
+    // 总开关 / 群白名单 / 反馈开关三重门控：未启用或白名单外的群绝不建桶写盘。
     offs.push(api.on('message', (msg) => {
       if (disposed) return undefined
       const s = settingsOf()
-      if (s.feedbackEnabled !== true) return undefined
+      if (s.enabled !== true || s.feedbackEnabled !== true) return undefined
+      const groupId = groupOf(msg)
+      if (!normalizeAllowedGroupIds(s.allowedGroupIds).includes(groupId)) return undefined
       return feedback.onMessage(msg)
     }))
 
-    // ---- group/result：反馈结算 + 质量门终态 + REACT 熔断账 ----
+    // ---- group/result：REACT 熔断账（feedback.onReactResult，恒记账）+ 质量门终态 +
+    //      反馈观察（feedbackEnabled）。记账与去重收口在 feedback 引擎同一 mutate 内。----
     offs.push(api.on('group/result', (result) => {
       if (disposed || !result || typeof result !== 'object') return
       const s = settingsOf()
-      const chatKey = String(result.chatId || '')
+      if (s.enabled !== true) return // 回滚关 enabled：反馈与熔断账全部旁观
+      const groupId = groupOf({ chatId: result.chatId })
+      if (!normalizeAllowedGroupIds(s.allowedGroupIds).includes(groupId)) return undefined
       guard.onGroupResult(result)
-      if (s.feedbackEnabled === true) feedback.onGroupResult(result)
-      // REACT 熔断账：只认自己的声明（sourceModuleId === 本模块 id）
-      if (result.sourceModuleId === 'group-engagement' && result.participation === 'react') {
-        store.mutate(chatKey, (bucket) => {
-          const state = String(result.state || '')
-          const threshold = Math.max(1, Number(s.reactFailureCircuit) || 3)
-          if (state === 'failed') {
-            bucket.consecutiveFailures = (Number(bucket.consecutiveFailures) || 0) + 1
-            if (bucket.consecutiveFailures >= threshold) {
-              bucket.circuitUntil = Date.now() + Math.max(0, Number(s.reactCircuitPauseMs) || 600000)
-              bucket.consecutiveFailures = 0
-              api.log.warn(`[群参与] REACT 连续失败达 ${threshold}，熔断至 ${new Date(bucket.circuitUntil).toISOString()}`)
-            }
-          } else if (state === 'unknown') {
-            bucket.reactUnknownCount = (Number(bucket.reactUnknownCount) || 0) + 1 // 谨慎计数：不当失败也不当成功
-          } else if (state === 'sent') {
-            bucket.consecutiveFailures = 0
-            bucket.lastReactAt = Date.now()
-          }
-          bucket.lastActiveAt = Date.now()
-        })
+      // 一次回调一次记账：onGroupResult（计数+pending+REACT 熔断账，同 mutate 同 dedupeKey）
+      // 恒被调用 —— feedbackEnabled 只决定建不建 pending，不影响熔断账。
+      feedback.onGroupResult(result)
+      if (result.participation === 'react' && result.sourceModuleId === 'group-engagement') {
+        api.log.info(`[群参与] REACT 终态 ${result.state}（${result.chatId} 回合 ${result.turnId}）`)
       }
     }))
 
@@ -182,7 +177,7 @@ export default {
     offs.push(api.every(60_000, () => {
       if (disposed) return
       const s = settingsOf()
-      if (s.feedbackEnabled !== true) return
+      if (s.enabled !== true || s.feedbackEnabled !== true) return
       feedback.settleExpired(Date.now())
     }, '群参与反馈结算'))
 

@@ -29,6 +29,7 @@ const realFsOps = {
 const defaultBucket = () => ({
   pending: [],
   recentResultKeys: [],
+  reactResultKeys: [],
   recentTurnIds: [],
   resultCounts: {},
   feedbackCounts: {},
@@ -68,7 +69,7 @@ function sanitizeBucket(raw) {
       if (clean) bucket.pending.push(clean)
     }
   }
-  for (const key of ['recentResultKeys', 'recentTurnIds']) {
+  for (const key of ['recentResultKeys', 'reactResultKeys', 'recentTurnIds']) {
     if (Array.isArray(raw[key])) bucket[key] = raw[key].filter((v) => typeof v === 'string' && v)
   }
   for (const key of COUNT_FIELDS) {
@@ -176,10 +177,10 @@ export function createGroupEngagementStore(filePath, {
   }
 
   return {
-    /** 只读快照（含默认桶）；缺省字段一律回默认值。 */
+    /** 只读快照（深拷贝）：外部改写副本不会污染内存态（改内存必须走 mutate）。 */
     getBucket(chatId) {
       const key = String(chatId || '')
-      return { ...defaultBucket(), ...(buckets.get(key) || {}) }
+      return sanitizeBucket(buckets.get(key))
     },
 
     /** 串行化变更：mutator 拿到白名单桶对象就地改，返回后进入写入队列。 */
@@ -195,7 +196,7 @@ export function createGroupEngagementStore(filePath, {
       }
       // 上限淘汰
       if (bucket.pending.length > maxPendingPerGroup) bucket.pending = bucket.pending.slice(-maxPendingPerGroup)
-      for (const key2 of ['recentResultKeys', 'recentTurnIds']) {
+      for (const key2 of ['recentResultKeys', 'reactResultKeys', 'recentTurnIds']) {
         if (bucket[key2].length > maxRecentKeysPerGroup) bucket[key2] = bucket[key2].slice(-maxRecentKeysPerGroup)
       }
       bucket.pending = bucket.pending.map((p) => sanitizePending(p)).filter(Boolean)
