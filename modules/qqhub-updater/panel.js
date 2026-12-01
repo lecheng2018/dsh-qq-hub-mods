@@ -499,7 +499,7 @@ return function QQHubUpdaterPanel({ toast, reload }) {
     if (!st || !st.settings) return
     setWindowInput(st.settings.autoUpdateWindow || '')
     setMirrorInput(st.settings.githubMirror || '')
-    setProxyInput(st.settings.httpProxy || '')
+    setProxyInput(st.httpProxyHasAuth ? '' : (st.settings.httpProxy || ''))
   }
 
   const fetchState = useCallback(async ({ silent = false } = {}) => {
@@ -904,11 +904,16 @@ return function QQHubUpdaterPanel({ toast, reload }) {
             h(Btn, { small: true, disabled: !!busy, onClick: () => saveConfig({ autoUpdateWindow: windowInput }) }, '保存')),
           h(Row,{ 
             label: '下载代理',
-            hint: '检查更新与离线包下载用的 HTTP(S) 代理，形如 http://proxy.example.com:7890；留空则沿用「模块市场」里的代理（当前：' + (data.proxy || '未配置') + '）。',
+            hint: '检查更新与离线包下载用的 HTTP(S) 代理，形如 http://proxy.example.com:7890；留空则沿用「模块市场」里的代理（当前：'
+              + (data.proxy ? (data.proxy + (data.proxyHasAuth ? '，已配置账号密码' : '')) : '未配置')
+              + (data.httpProxyHasAuth ? '；留空直接点保存可清除已保存代理' : '')
+              + '）。',
           },
             h('input',{ 
               className: 'ab-input',
-              placeholder: 'http://proxy.example.com:7890（留空沿用模块市场代理）',
+              placeholder: data.httpProxyHasAuth
+                ? '已保存含账号密码的代理（输入新地址覆盖，或留空点保存清除）'
+                : 'http://proxy.example.com:7890（留空沿用模块市场代理）',
               value: proxyInput,
               onChange: (e) => setProxyInput(e.target.value),
             }),

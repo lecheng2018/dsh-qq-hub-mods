@@ -34,6 +34,24 @@ export function normalizeProxy(value) {
   return u.toString().replace(/\/+$/, '')
 }
 
+/** 去掉代理 URL 中的账号密码，仅保留协议与主机端口，用于界面展示与报错脱敏。 */
+export function redactProxy(value) {
+  const normalized = normalizeProxy(value)
+  if (!normalized) return ''
+  const u = new URL(normalized)
+  u.username = ''
+  u.password = ''
+  return u.toString().replace(/\/+$/, '')
+}
+
+/** 判断规范化后的代理 URL 是否包含账号或密码。 */
+export function hasProxyAuth(value) {
+  const normalized = normalizeProxy(value)
+  if (!normalized) return false
+  const u = new URL(normalized)
+  return Boolean(u.username || u.password)
+}
+
 /** 用 CONNECT 打开到目标站点的 TLS 隧道。 */
 function openTunnel(proxyUrl, host, port, timeoutMs) {
   return new Promise((resolve, reject) => {
@@ -66,7 +84,7 @@ function openTunnel(proxyUrl, host, port, timeoutMs) {
       secure.once('error', fail)
     })
     req.once('timeout', () => fail(new Error('连代理超时')))
-    req.once('error', (error) => reject(new Error('连不上代理 ' + proxyUrl + '：' + error.message)))
+    req.once('error', (error) => reject(new Error('连不上代理 ' + (redactProxy(proxyUrl) || '（无效代理）') + '：' + error.message)))
     req.end()
   })
 }

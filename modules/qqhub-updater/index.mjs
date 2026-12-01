@@ -26,7 +26,7 @@ import {
   validateUpdateWindow,
 } from './lib/semver.mjs'
 import{  fetchMainCommit, fetchReleases, mainReleaseEntry } from './lib/releases.mjs'
-import{  createFetcher, normalizeProxy } from './lib/net.mjs'
+import{  createFetcher, hasProxyAuth, normalizeProxy, redactProxy } from './lib/net.mjs'
 import {
   buildManualCommands,
   createStateStore,
@@ -324,6 +324,12 @@ export default {
           }
         : (state.main && state.main.error ? { error: state.main.error, installedSha: devView.installedSha || '' } : null)
 
+      const rawProxy = resolveProxy()
+      const publicSettings = {
+        ...settings,
+        httpProxy: redactProxy(settings.httpProxy),
+      }
+
       return {
         ok: true,
         repo,
@@ -331,7 +337,8 @@ export default {
         currentVersion,
         currentIsBeta: isPrerelease(currentVersion, false),
         currentSource: String(env.source || ''),
-        settings,
+        settings: publicSettings,
+        httpProxyHasAuth: hasProxyAuth(settings.httpProxy),
         env,
         channel: selected.channel,
         channelLabel: channelLabel(selected.channel),
@@ -340,7 +347,8 @@ export default {
         latest: selected.latest,
         history: selected.history,
         dev: devInfo,
-        proxy: resolveProxy(),
+        proxy: redactProxy(rawProxy),
+        proxyHasAuth: hasProxyAuth(rawProxy),
         channelSummary: {
           stableLatest: (stableView.latest && stableView.latest.version) || '',
           betaLatest: (betaView.latest && betaView.latest.version) || '',

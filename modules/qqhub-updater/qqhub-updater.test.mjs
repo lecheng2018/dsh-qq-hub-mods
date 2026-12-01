@@ -6,11 +6,11 @@ import{  tmpdir } from 'node:os'
 import{  join } from 'node:path'
 import{  createHash } from 'node:crypto'
 
-import{  decodeChunked, normalizeProxy } from './lib/net.mjs'
+import{  decodeChunked, hasProxyAuth, normalizeProxy, redactProxy } from './lib/net.mjs'
 import{  channelLabel, normalizeChannel, pinnedShaOf, shortSha, compareSemver } from './lib/semver.mjs'
 import{  mainReleaseEntry } from './lib/releases.mjs'
 import{  buildManualCommands, downloadAndVerifyTarball, prepareUpdatePlan } from './lib/updater.mjs'
-import{  sanitizeSettingsPatch } from './index.mjs'
+import mod, {  sanitizeSettingsPatch } from './index.mjs'
 
 const SHA = '9dbe55daba16e539e0dd1a4256ee0427bce7341e'
 
@@ -33,12 +33,36 @@ test('提交号工具：shortSha / pinnedShaOf', () => {
   assert.equal(pinnedShaOf('github:o/r#main'), '')
 })
 
-test('代理地址规范化', () => {
+test('代理地址规范化与凭据脱敏', async () => {
   assert.equal(normalizeProxy('http://proxy.example.com:7890'), 'http://proxy.example.com:7890')
   assert.equal(normalizeProxy(' http://proxy.example.com:7890/ '), 'http://proxy.example.com:7890')
   assert.equal(normalizeProxy('socks5://x:1'), '')
   assert.equal(normalizeProxy('http://x:1/path'), '')
   assert.equal(normalizeProxy(''), '')
+
+  const authUrl = new URL('http://proxy.example.com:7890')
+  authUrl.username = 'test-user'
+  authUrl.password = 'test-placeholder' // pii-scan:ignore
+  const withAuth = authUrl.toString().replace(/\/+$/, '')
+
+  assert.equal(normalizeProxy(withAuth), withAuth)
+  assert.equal(redactProxy(withAuth), 'http://proxy.example.com:7890')
+  assert.equal(hasProxyAuth(withAuth), true)
+  assert.equal(hasProxyAuth('http://proxy.example.com:7890'), false)
+
+  const dir = mkdtempSync(join(tmpdir(), 'upd-state-'))
+  const instance = mod.setup({
+    dataDir: (name) => join(dir, name),
+    settings: () => ({ httpProxy: withAuth }),
+    config: () => ({ modules: { market: { httpProxy: withAuth } } }),
+    route: () => {},
+    dsh: { get: () => null },
+  })
+  const view = await instance.state()
+  assert.equal(view.settings.httpProxy, 'http://proxy.example.com:7890')
+  assert.equal(view.proxy, 'http://proxy.example.com:7890')
+  assert.equal(view.httpProxyHasAuth, true)
+  assert.equal(view.proxyHasAuth, true)
 })
 
 test('chunked 解码', () => {
