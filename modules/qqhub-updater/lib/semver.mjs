@@ -64,9 +64,12 @@ export function isPrerelease(version, releaseFlag = false) {
   return /-(?:test|beta|alpha|rc|pre|canary|dev)\b/i.test(String(version ?? ''))
 }
 
-/** 规范化通道名，只认 'stable' | 'beta'，默认 'stable'。 */
+/** 规范化通道名：stable（正式版）| beta（测试版）| dev（开发版，跟踪 main 分支），默认 stable。 */
 export function normalizeChannel(channel) {
-  return String(channel || '').trim().toLowerCase() === 'beta' ? 'beta' : 'stable'
+  const raw = String(channel || '').trim().toLowerCase()
+  if (raw === 'beta' || raw === '测试版' || raw === '测试' || raw === 'beta版') return 'beta'
+  if (raw === 'dev' || raw === 'main' || raw === '开发版' || raw === '开发' || raw === 'head') return 'dev'
+  return 'stable'
 }
 
 /** 按版本降序、发布时间降序排序发布列表。 */
@@ -204,4 +207,36 @@ export function parseGitHubRepo(input, fallback = 'lecheng2018/dsh-qq-hub') {
   const m = trimmed.match(/github\.com[/:]([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?(?:[#/?]|$)/i)
   if (m && REPO_RE.test(`${m[1]}/${m[2]}`)) return `${m[1]}/${m[2]}`
   return fallback
+}
+
+/** 通道中文名。 */
+export function channelLabel(channel) {
+  const ch = normalizeChannel(channel)
+  if (ch === 'beta') return 'Beta 测试版'
+  if (ch === 'dev') return '开发版（main）'
+  return '稳定版'
+}
+
+/** 取 40 位提交 sha 的短形式（前 7 位）。 */
+export function shortSha(sha) {
+  const s = String(sha || '').trim()
+  if (!/^[0-9a-f]+$/i.test(s) || s.length < 7) return ''
+  return s.slice(0, 7).toLowerCase()
+}
+
+/** 从安装来源里取固定提交 sha（github:owner/repo#<40位> 之类），取不到返回空串。 */
+export function pinnedShaOf(source) {
+  const parts = String(source || '').split('#')
+  if (parts.length < 2) return ''
+  for (const param of parts.slice(1).join('#').split('&')) {
+    const v = param.trim()
+    if (/^[0-9a-f]+$/i.test(v) && v.length === 40) return v.toLowerCase()
+  }
+  return ''
+}
+
+/** 判断是否是认可的通道名（含中文别名）。 */
+export function isChannelName(value) {
+  const raw = String(value || '').trim().toLowerCase()
+  return ['stable', 'beta', 'dev', 'main', 'head', '稳定版', '稳定', '测试版', '测试', 'beta版', '开发版', '开发'].includes(raw)
 }

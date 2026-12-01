@@ -1,26 +1,32 @@
 // QQ Hub 本体检查更新与自动更新模块（插件商店版）
 //
 // 功能：
-//   - 支持切换「稳定版（stable）」与「Beta 测试版（beta）」两个更新通道
+//   - 三条通道：「稳定版（stable）」「Beta 测试版（beta）」「开发版（dev，跟踪 main 最新提交）」
 //   - 拉取 GitHub Releases（带 ETag/304 省配额）与完整更新日志，网络受限时自动降级 jsDelivr / 本地 CHANGELOG.md
+//   - 出站代理：设置里没填就沿用模块市场代理，直连 30 秒的下载走代理只要 3 秒（lib/net.mjs 的 CONNECT 隧道）
 //   - 经 DSH pluginManager 执行一键/自动升级（优先原生 updateBundle，支持 HMR 热重载与失败自动回滚）
-//   - 可选定时自动检查、可选自动更新（含静默更新时段保护，永不自动降级）与经 Outbox 的主人私聊通知
+//   - 准备阶段有下载进度、失败原因落盘；可选定时自动检查、自动更新（静默时段）与主人私聊通知
 //   - 主人命令 /更新（/update）快速查看、切换通道或立即升级
 
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  channelLabel,
   compareSemver,
+  isChannelName,
   isInUpdateWindow,
   isPrerelease,
   normalizeChannel,
   normalizeVersion,
   parseGitHubRepo,
+  pinnedShaOf,
   selectForChannel,
+  shortSha,
   validateMirrorPrefix,
   validateUpdateWindow,
 } from './lib/semver.mjs'
-import { fetchReleases } from './lib/releases.mjs'
+import{  fetchMainCommit, fetchReleases, mainReleaseEntry } from './lib/releases.mjs'
+import{  createFetcher, normalizeProxy } from './lib/net.mjs'
 import {
   buildManualCommands,
   createStateStore,
@@ -30,7 +36,7 @@ import {
 } from './lib/updater.mjs'
 
 const MODULE_ID = 'qqhub-updater'
-const MODULE_VERSION = '1.0.0'
+const MODULE_VERSION = '1.1.0'
 const DEFAULT_REPO = 'lecheng2018/dsh-qq-hub'
 const TICK_MS = 15 * 60 * 1000
 const INITIAL_CHECK_DELAY_MS = 15_000
@@ -45,6 +51,7 @@ const DEFAULTS = Object.freeze({
   autoUpdateWindow: '',
   notifyOwner: true,
   githubMirror: '',
+  httpProxy: '',
 })
 
 /** 规范化并校验设置补丁，仅允许声明字段。 */
@@ -55,10 +62,10 @@ export function sanitizeSettingsPatch(patch, current = DEFAULTS) {
   const next = {}
   if (Object.hasOwn(patch, 'channel')) {
     const raw = String(patch.channel ?? '').trim().toLowerCase()
-    if (raw !== 'stable' && raw !== 'beta') {
-      return { ok: false, message: '更新通道只能选择 stable（稳定版）或 beta（测试版）' }
+    if (!isChannelName(raw)) {
+      return { ok: false, message: '更新通道只能选择 stable（稳定版）、beta（测试版）或 dev（开发版）' }
     }
-    next.channel = raw
+    next.channel = normalizeChannel(raw)
   }
   if (Object.hasOwn(patch, 'autoCheck')) {
     next.autoCheck = Boolean(patch.autoCheck)
@@ -85,6 +92,16 @@ export function sanitizeSettingsPatch(patch, current = DEFAULTS) {
     const m = validateMirrorPrefix(patch.githubMirror)
     if (!m.ok) return { ok: false, message: m.message }
     next.githubMirror = m.value
+  }
+  if (Object.hasOwn(patch, 'httpProxy')) {
+    const rawProxy = String(patch.httpProxy ?? '').trim()
+    if (!rawProxy) {
+      next.httpProxy = ''
+    } else {
+      const normalizedProxy = normalizeProxy(rawProxy)
+      if (!normalizedProxy) return { ok: false, message: '代理地址应形如 http://proxy.example.com:7890（只支持 http/https，不能带路径或账号以外的查询参数）' }
+      next.httpProxy = normalizedProxy
+    }
   }
   return { ok: true, patch: next, merged: { ...DEFAULTS, ...(current || {}), ...next } }
 }
@@ -118,14 +135,16 @@ function isPost(req) {
 export default {
   id: 'qqhub-updater',
   name: '版本更新',
-  version: '1.0.0',
+  version: '1.1.0',
   api: 1,
-  description: '检查并自动更新 QQ Hub 本体，支持稳定版 / Beta 测试版通道与可折叠历史更新日志',
+  description: '检查并自动更新 QQ Hub 本体，支持稳定版 / Beta 测试版 / 开发版（main）通道、代理下载与可折叠历史更新日志',
   panel: 'panel.js',
   defaults: { ...DEFAULTS },
 
   setup(api, deps = {}) {
-    const fetchImpl = deps.fetchImpl || globalThis.fetch
+    // 注入的 fetch 优先（单测用）；否则每次请求现算代理，面板改了代理立即生效
+    const injectedFetch = deps.fetchImpl || null
+    const fetchImpl = (url, options) => (injectedFetch || fetcher())(url, options)
     const nowFn = deps.now || (() => Date.now())
     const scheduleUpdate = deps.scheduleUpdate || ((fn) => {
       const t = setTimeout(fn, 150)
@@ -141,6 +160,24 @@ export default {
     const stateFile = api.dataDir('state.json')
     const downloadDir = api.dataDir('downloads')
     const store = createStateStore(stateFile)
+
+    // ---- 出站代理：设置里没填就沿用模块市场的代理（国内直连 GitHub 下载 1.4 MB 要 30 秒，走代理 3 秒） ----
+    function resolveProxy() {
+      const s = readSettings()
+      if (s.httpProxy) return s.httpProxy
+      let cfg = {}
+      try { cfg = typeof api.config === 'function' ? api.config() : {} } catch (error) { cfg = {} }
+      return normalizeProxy(cfg && cfg.modules && cfg.modules.market && cfg.modules.market.httpProxy)
+    }
+
+    let fetcherCache = { proxy: '', impl: null }
+    function fetcher() {
+      const proxy = resolveProxy()
+      if (fetcherCache.impl && fetcherCache.proxy === proxy) return fetcherCache.impl
+      const built = createFetcher({ proxy, log: api.log })
+      fetcherCache = { proxy, impl: built }
+      return built
+    }
 
     let state = store.load()
     let disposed = false
@@ -182,6 +219,7 @@ export default {
       merged.autoUpdateWindow = validateUpdateWindow(merged.autoUpdateWindow).ok ? String(merged.autoUpdateWindow || '').trim() : ''
       merged.notifyOwner = Boolean(merged.notifyOwner)
       merged.githubMirror = validateMirrorPrefix(merged.githubMirror).ok ? String(merged.githubMirror || '').trim() : ''
+      merged.httpProxy = normalizeProxy(merged.httpProxy)
       return merged
     }
 
@@ -219,18 +257,72 @@ export default {
       }
     }
 
+    /** 当前 profile 名（手动命令用）。 */
+    function profileName() {
+      const name = String(process.env.DSH_PROFILE || '').trim()
+      if (name) return name
+      const dir = String(process.env.DSH_PROFILE_DIR || '').trim()
+      const parts = dir.split(/[\\/]/).filter(Boolean)
+      if (parts.length && parts[parts.length - 2] === 'profiles') return parts[parts.length - 1]
+      return 'web'
+    }
+
+    /** 开发版通道的目标：main 最新提交（没拉到就返回空）。 */
+    function devTarget(env) {
+      const betaView = selectForChannel(state.releases, 'beta', currentVersion)
+      const entry = mainReleaseEntry(state.main, {
+        repo,
+        currentVersion,
+        latestReleased: (betaView.latest && betaView.latest.version) || '',
+      })
+      const installedSha = pinnedShaOf(env && env.source)
+      if (!entry) return { channel: 'dev', latest: null, history: [], allInChannel: [], relation: 'empty', hasUpdate: false, installedSha }
+      const sameCommit = Boolean(installedSha) && installedSha === entry.commit
+      const history = betaView.allInChannel
+      return {
+        channel: 'dev',
+        latest: entry,
+        history,
+        allInChannel: [entry, ...history],
+        relation: sameCommit ? 'up-to-date' : 'update-available',
+        hasUpdate: !sameCommit,
+        installedSha,
+      }
+    }
+
+    /** 按通道挑目标：稳定版/Beta 看 Releases，开发版看 main 最新提交。 */
+    function selectTarget(channel, env) {
+      const ch = normalizeChannel(channel)
+      if (ch === 'dev') return devTarget(env)
+      return selectForChannel(state.releases, ch, currentVersion)
+    }
+
     /** 组装只读面板状态（绝不产生副作用）。 */
     async function buildStateView(overrideChannel) {
       const settings = readSettings()
       const channel = overrideChannel ? normalizeChannel(overrideChannel) : settings.channel
       const env = await inspectInstallEnvironment({ dsh: api.dsh, pkgName })
-      const selected = selectForChannel(state.releases, channel, currentVersion)
+      const selected = selectTarget(channel, env)
       const stableView = selectForChannel(state.releases, 'stable', currentVersion)
       const betaView = selectForChannel(state.releases, 'beta', currentVersion)
-      const manual = buildManualCommands({ repo, release: selected.latest })
+      const devView = devTarget(env)
+      const manual = buildManualCommands({ repo, release: selected.latest, profile: profileName() })
       const updating = state.updating && state.updating.inProgress && (nowFn() - Number(state.updating.startedAt || 0) <= STALE_UPDATING_MS)
         ? state.updating
         : null
+      const devInfo = state.main && state.main.ok
+        ? {
+            sha: state.main.sha,
+            shortSha: state.main.shortSha,
+            subject: state.main.subject,
+            version: state.main.version,
+            date: state.main.date,
+            htmlUrl: state.main.htmlUrl,
+            checkedAt: Number(state.main.checkedAt) || 0,
+            installedSha: devView.installedSha || '',
+            error: '',
+          }
+        : (state.main && state.main.error ? { error: state.main.error, installedSha: devView.installedSha || '' } : null)
 
       return {
         ok: true,
@@ -238,16 +330,22 @@ export default {
         pkgName,
         currentVersion,
         currentIsBeta: isPrerelease(currentVersion, false),
+        currentSource: String(env.source || ''),
         settings,
         env,
         channel: selected.channel,
+        channelLabel: channelLabel(selected.channel),
         relation: selected.relation,
         hasUpdate: selected.hasUpdate,
         latest: selected.latest,
         history: selected.history,
+        dev: devInfo,
+        proxy: resolveProxy(),
         channelSummary: {
-          stableLatest: stableView.latest?.version || '',
-          betaLatest: betaView.latest?.version || '',
+          stableLatest: (stableView.latest && stableView.latest.version) || '',
+          betaLatest: (betaView.latest && betaView.latest.version) || '',
+          devLatest: devView.latest ? devView.latest.shortSha : '',
+          devVersion: devView.latest ? devView.latest.version : '',
           stableCount: stableView.allInChannel.length,
           betaCount: betaView.allInChannel.length,
         },
@@ -288,6 +386,12 @@ export default {
         } else {
           state.lastError = res.error || '检查更新失败'
         }
+        // 开发版通道另外拉 main 最新提交（稳定版/Beta 不用，省一次 API 调用）
+        if (targetChannel === 'dev'){ 
+          const mainOpts ={  repo, fetchImpl }
+          const mainInfo = await fetchMainCommit(mainOpts)
+          state.main ={  ...mainInfo, checkedAt: nowFn() }
+        }
         store.save(state)
         return buildStateView(targetChannel)
       })()
@@ -322,21 +426,35 @@ export default {
         return { ok: false, message: env.reason || '当前安装环境不支持自动更新', env }
       }
 
-      // 若尚无发布缓存，先即时拉取一次
-      if (!state.releases.length) {
+      // 若尚无发布缓存，先即时拉取一次；开发版通道顺便刷新 main 最新提交
+      if (!state.releases.length || ch === 'dev') {
         await checkNow({ force: true, channel: ch })
       }
-      const selected = selectForChannel(state.releases, ch, currentVersion)
+      const selected = selectTarget(ch, env)
       const wanted = version
-        ? selected.allInChannel.find((r) => r.version === normalizeVersion(version) || r.tag === version)
-          || state.releases.find((r) => r.version === normalizeVersion(version) || r.tag === version)
+        ? (selected.allInChannel.find((r) => r.version === normalizeVersion(version) || r.tag === version || r.commit === version)
+          || state.releases.find((r) => r.version === normalizeVersion(version) || r.tag === version))
         : selected.latest
       if (!wanted) {
-        return { ok: false, message: version ? `未找到版本 ${version}` : '当前通道暂无可用版本' }
+        return { ok: false, message: version ? ('未找到版本 ' + version) : '当前通道暂无可用版本' }
       }
 
       updatingLock = true
       let prepared
+      const progressOpts = { report: null }
+      // 下载进度落盘（节流 3 秒），面板能显示「已下载 x / y」而不是干等
+      let lastProgressAt = 0
+      const expectedBytes = wanted && wanted.tarballAsset ? Number(wanted.tarballAsset.size) || 0 : 0
+      const onProgress = (received) => {
+        const now = nowFn()
+        if (now - lastProgressAt < 3000) return
+        lastProgressAt = now
+        if (!state.updating) state.updating = { inProgress: true, from: '', to: wanted.version, channel: ch, method: '准备更新', reason, startedAt: now }
+        state.updating.stage = 'download'
+        state.updating.received = received
+        state.updating.total = expectedBytes
+        try { store.save(state) } catch (error) {}
+      }
       try {
         prepared = await prepareUpdatePlan({
           env,
@@ -348,15 +466,46 @@ export default {
           mirrorPrefix: settings.githubMirror,
           shaCache: state.shaCache,
           fetchImpl,
+          onProgress,
         })
       } catch (error) {
         updatingLock = false
-        return { ok: false, message: `准备更新失败：${error?.message || error}` }
+        const message = '准备更新失败：' + (error && error.message ? error.message : error)
+        api.log?.warn?.(message)
+        // 把失败原因落盘：面板刷新后仍能看到，不用翻日志
+        state.updating = null
+        state.lastUpdate = {
+          ok: false,
+          stage: 'prepare',
+          from: selected.installedSha || currentVersion,
+          to: wanted.version,
+          channel: ch,
+          method: '准备更新',
+          reason,
+          finishedAt: nowFn(),
+          message,
+        }
+        try { store.save(state) } catch (error) {}
+        return { ok: false, message, stage: 'prepare' }
       }
 
       if (!prepared.ok) {
         updatingLock = false
-        return { ok: false, message: prepared.message }
+        api.log?.warn?.('更新未开始：' + prepared.message)
+        state.updating = null
+        state.lastUpdate = {
+          ok: false,
+          stage: 'prepare',
+          from: selected.installedSha || currentVersion,
+          to: wanted.version,
+          channel: ch,
+          method: '准备更新',
+          reason,
+          finishedAt: nowFn(),
+          message: prepared.message,
+        }
+        try { store.save(state) } catch (error) {}
+        return { ok: false, message: prepared.message, stage: 'prepare' }
       }
 
       const plan = prepared.plan
@@ -367,15 +516,18 @@ export default {
         inProgress: true,
         from: plan.from,
         to: plan.to,
+        tag: plan.tag || '',
         channel: ch,
         method: plan.methodLabel,
         reason,
+        stage: 'install',
         startedAt: nowFn(),
       }
       store.save(state)
 
       const pluginManager = api.dsh?.get?.('pluginManager')
       const hmr = api.dsh?.get?.('hmr')
+      const label = channelLabel(ch)
 
       const run = async () => {
         try {
@@ -387,14 +539,14 @@ export default {
           if (outcome.ok) {
             latestState.lastFailedVersion = ''
           } else {
-            latestState.lastFailedVersion = plan.to
+            latestState.lastFailedVersion = plan.dev && plan.tag ? plan.tag : plan.to
           }
           store.save(latestState)
           state = latestState
           if (reason === 'auto') {
             const summary = outcome.ok
-              ? `QQ Hub 已自动更新：v${plan.from} → v${plan.to}（${ch === 'beta' ? 'Beta 测试版' : '稳定版'}）${outcome.restartRequired ? '，重启 DSH 后生效' : '，热重载已生效'}。`
-              : `QQ Hub 自动更新到 v${plan.to} 失败：${outcome.message}`
+              ? ('QQ Hub 已自动更新：' + plan.from + ' → ' + plan.to + '（' + label + '）' + (outcome.restartRequired ? '，重启 DSH 后生效' : '，热重载已生效') + '。')
+              : ('QQ Hub 自动更新到 ' + plan.to + ' 失败：' + outcome.message)
             await notifyOwnerText(summary)
           }
           return outcome
@@ -405,6 +557,7 @@ export default {
 
       if (asyncStart) {
         scheduleUpdate(() => { run().catch((error) => api.log?.warn?.('后台更新执行异常：', error?.message || error)) })
+        const targetLabel = plan.tag && ch === 'dev' ? ('提交 ' + shortSha(plan.tag)) : ('v' + plan.to)
         return {
           ok: true,
           started: true,
@@ -413,7 +566,7 @@ export default {
           channel: ch,
           method: plan.methodLabel,
           hmr: env.hmr,
-          message: `已开始更新 QQ Hub：v${plan.from} → v${plan.to}`,
+          message: '已开始更新 QQ Hub：' + plan.from + ' → ' + targetLabel,
         }
       }
 
@@ -434,15 +587,19 @@ export default {
       const view = await checkNow({ force: true, channel: settings.channel })
       if (!view.hasUpdate || !view.latest) return { ok: true, hasUpdate: false }
 
+      const isDev = view.channel === 'dev'
+      // 开发版目标用「提交」标识，正式版/Beta 用版本号
+      const targetKey = isDev ? (view.latest.commit || view.latest.tag) : view.latest.version
       const targetVer = view.latest.version
-      const chLabel = settings.channel === 'beta' ? 'Beta 测试版' : '稳定版'
+      const chLabel = channelLabel(view.channel)
+      const targetText = isDev ? ('main 最新提交 ' + shortSha(targetKey)) : ('v' + targetVer)
 
       // 自动更新：仅升级（永不自动降级），需在允许时段内，且同一失败版本不死循环重试
-      if (settings.autoUpdate && view.env?.supported && state.lastFailedVersion !== targetVer) {
+      if (settings.autoUpdate && view.env?.supported && state.lastFailedVersion !== targetKey) {
         if (isInUpdateWindow(settings.autoUpdateWindow, new Date(nowFn()))) {
-          api.log?.info?.(`发现 ${chLabel} 新版本 v${targetVer}，触发自动更新`)
+          api.log?.info?.('发现 ' + chLabel + ' 新目标 ' + targetText + '，触发自动更新')
           const outcome = await triggerUpdate({
-            version: targetVer,
+            version: isDev ? targetKey : targetVer,
             channel: settings.channel,
             allowDowngrade: false,
             asyncStart: false,
@@ -452,18 +609,19 @@ export default {
         }
       }
 
-      // 不自动更新（或未到静默时段）：同一新版本只私聊提醒主人一次
-      if (settings.notifyOwner && state.lastNotifiedVersion !== targetVer) {
-        const sent = await notifyOwnerText(
-          `QQ Hub 发现新版本 v${targetVer}（当前 v${currentVersion}，通道：${chLabel}）。可在面板「系统 → 版本更新」查看更新日志并一键升级，或回复 /更新 now 立即更新。`,
-        )
+      // 不自动更新（或未到静默时段）：同一目标只私聊提醒主人一次
+      if (settings.notifyOwner && state.lastNotifiedVersion !== targetKey) {
+        const text = isDev
+          ? ('QQ Hub 主分支有新提交 ' + shortSha(targetKey) + '（当前 ' + (view.dev && view.dev.installedSha ? shortSha(view.dev.installedSha) : ('v' + currentVersion)) + '）。可在面板「系统 → 版本更新」切到开发版通道一键安装，或回复 /更新 dev 立即更新。')
+          : ('QQ Hub 发现新版本 v' + targetVer + '（当前 v' + currentVersion + '，通道：' + chLabel + '）。可在面板「系统 → 版本更新」查看更新日志并一键升级，或回复 /更新 now 立即更新。')
+        const sent = await notifyOwnerText(text)
         if (sent) {
-          state.lastNotifiedVersion = targetVer
+          state.lastNotifiedVersion = targetKey
           store.save(state)
         }
       }
 
-      return { ok: true, hasUpdate: true, latest: targetVer }
+      return { ok: true, hasUpdate: true, latest: targetVer, channel: view.channel }
     }
 
     // ---- 面板 HTTP 路由（/qq-hub/api/ext/qqhub-updater/*）----
@@ -514,37 +672,49 @@ export default {
 
     // ---- 主人 QQ 命令 ----
     if (typeof api.command === 'function') {
+      const describe = (v) => {
+        const label = channelLabel(v.channel)
+        const isDev = v.channel === 'dev'
+        const latestText = !v.latest
+          ? '暂无'
+          : (isDev ? ('main 提交 ' + (v.latest.shortSha || shortSha(v.latest.commit))) : ('v' + v.latest.version))
+        const statusText = v.hasUpdate
+          ? (isDev
+              ? ('发现新的 main 提交 ' + latestText + '！发送 /更新 now 可一键安装。')
+              : ('发现新版本 ' + latestText + '！发送 /更新 now 可一键升级。'))
+          : v.relation === 'ahead-of-channel'
+            ? ('当前版本高于' + label + '最新（' + latestText + '）。')
+            : ('当前已是' + label + '最新。')
+        const currentText = isDev && v.currentSource && pinnedShaOf(v.currentSource)
+          ? ('提交 ' + shortSha(pinnedShaOf(v.currentSource)) + '（v' + v.currentVersion + '）')
+          : ('v' + v.currentVersion)
+        return 'QQ Hub 版本检查（' + label + '）\n当前：' + currentText + '\n通道最新：' + latestText + '\n' + statusText
+      }
+      const switchTo = async (ch) => {
+        persistSettings({ channel: ch })
+        const v = await checkNow({ force: true, channel: ch })
+        return '已切换到' + channelLabel(ch) + '通道。\n' + describe(v)
+      }
       api.command({
         name: '更新',
         aliases: ['update', '检查更新'],
-        desc: '检查或更新 QQ Hub 本体：/更新 [check|stable|beta|now]',
+        desc: '检查或更新 QQ Hub 本体：/更新 [check|stable|beta|dev|now]',
         run: async (arg) => {
           const sub = String(arg || '').trim().toLowerCase()
-          if (sub === 'stable' || sub === '稳定' || sub === '稳定版') {
-            persistSettings({ channel: 'stable' })
-            const v = await checkNow({ force: true, channel: 'stable' })
-            return `已切换到稳定版通道。\n当前：v${v.currentVersion}，最新：${v.latest ? 'v' + v.latest.version : '暂无'}${v.hasUpdate ? '（可发送 /更新 now 升级）' : '（已是最新）'}`
-          }
-          if (sub === 'beta' || sub === '测试' || sub === '测试版') {
-            persistSettings({ channel: 'beta' })
-            const v = await checkNow({ force: true, channel: 'beta' })
-            return `已切换到 Beta 测试版通道。\n当前：v${v.currentVersion}，最新：${v.latest ? 'v' + v.latest.version : '暂无'}${v.hasUpdate ? '（可发送 /更新 now 升级）' : '（已是最新）'}`
-          }
+          if (sub === 'stable' || sub === '稳定' || sub === '稳定版') return switchTo('stable')
+          if (sub === 'beta' || sub === '测试' || sub === '测试版') return switchTo('beta')
+          if (sub === 'dev' || sub === 'main' || sub === '开发' || sub === '开发版') return switchTo('dev')
           if (sub === 'now' || sub === '升级' || sub === '立即更新') {
             const v = await checkNow({ force: true })
-            if (!v.hasUpdate || !v.latest) return `当前 v${v.currentVersion} 已是所选通道最新版本，无需更新。`
-            const r = await triggerUpdate({ version: v.latest.version, channel: v.channel, allowDowngrade: false, asyncStart: true, reason: 'command' })
-            return r.ok ? `已开始更新 QQ Hub：v${r.from} → v${r.to}，完成后会自动重载。` : `更新未启动：${r.message}`
+            if (!v.hasUpdate || !v.latest) return '当前 v' + v.currentVersion + ' 已是所选通道最新，无需更新。'
+            const target = v.channel === 'dev' ? (v.latest.commit || v.latest.tag) : v.latest.version
+            const r = await triggerUpdate({ version: target, channel: v.channel, allowDowngrade: false, asyncStart: true, reason: 'command' })
+            if (!r.ok) return '更新未启动：' + r.message
+            const targetText = v.channel === 'dev' ? ('提交 ' + shortSha(target)) : ('v' + r.to)
+            return '已开始更新 QQ Hub：' + r.from + ' → ' + targetText + '，完成后会自动重载。'
           }
           const v = await checkNow({ force: true })
-          const chLabel = v.channel === 'beta' ? 'Beta 测试版' : '稳定版'
-          const latestText = v.latest ? `v${v.latest.version}` : '暂无'
-          const statusText = v.hasUpdate
-            ? `发现新版本 ${latestText}！发送 /更新 now 可一键升级。`
-            : v.relation === 'ahead-of-channel'
-              ? `当前版本高于${chLabel}最新（${latestText}）。`
-              : `当前已是${chLabel}最新。`
-          return `QQ Hub 版本检查（${chLabel}）\n当前：v${v.currentVersion}\n通道最新：${latestText}\n${statusText}`
+          return describe(v)
         },
       })
     }

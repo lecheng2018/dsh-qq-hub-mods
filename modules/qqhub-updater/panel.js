@@ -317,6 +317,13 @@ function fmtSize(bytes) {
   return (n / (1024 * 1024)).toFixed(1) + ' MB'
 }
 
+/** 更新目标显示：开发版按提交号，正式版/Beta 按版本号。 */
+function fmtTargetLabel(target) {
+  const t = String(target || '')
+  if (/^[0-9a-f]+$/i.test(t) && t.length >= 7) return 'main 提交 ' + t.slice(0, 7)
+  return 'v' + t
+}
+
 function sourceLabel(src) {
   if (src === 'github-releases') return 'GitHub Releases'
   if (src === 'jsdelivr') return 'jsDelivr 镜像'
@@ -461,6 +468,7 @@ function copyText(text, toast) {
 const CHANNEL_OPTS = [
   { value: 'stable', label: '稳定版' },
   { value: 'beta', label: 'Beta 测试版' },
+  { value: 'dev', label: '开发版（main）' },
 ]
 
 const INTERVAL_OPTS = [
@@ -480,6 +488,7 @@ return function QQHubUpdaterPanel({ toast, reload }) {
   const [advOpen, setAdvOpen] = useState(false)
   const [windowInput, setWindowInput] = useState('')
   const [mirrorInput, setMirrorInput] = useState('')
+  const [proxyInput, setProxyInput] = useState('')
   const [histFilter, setHistFilter] = useState('all')
   const [openHist, setOpenHist] = useState({})
   const [pollingTarget, setPollingTarget] = useState('')
@@ -490,6 +499,7 @@ return function QQHubUpdaterPanel({ toast, reload }) {
     if (!st || !st.settings) return
     setWindowInput(st.settings.autoUpdateWindow || '')
     setMirrorInput(st.settings.githubMirror || '')
+    setProxyInput(st.settings.httpProxy || '')
   }
 
   const fetchState = useCallback(async ({ silent = false } = {}) => {
@@ -535,10 +545,11 @@ return function QQHubUpdaterPanel({ toast, reload }) {
         const r = await call('/state')
         if (r && r.ok !== false) {
           setData(r)
-          if (r.currentVersion === pollingTarget) {
+          const landedSha = r.dev && r.dev.installedSha === pollingTarget
+          if (r.currentVersion === pollingTarget || landedSha) {
             setPollingTarget('')
             setJustUpdatedTo(pollingTarget)
-            toast && toast(`QQ Hub 已更新到 v${pollingTarget}`, 'ok')
+            toast && toast('QQ Hub 已更新到 ' + fmtTargetLabel(pollingTarget), 'ok')
             reload && reload()
             return
           }
@@ -557,7 +568,9 @@ return function QQHubUpdaterPanel({ toast, reload }) {
       } catch {
         // HMR 重载切换窗口内短暂断开属正常现象，继续等待
       }
-      if (attempts >= 40) {
+      // 开发版要从 GitHub 现场拉提交（pnpm + git，可能几分钟），等久一点再判超时
+      const maxAttempts = String(pollingTarget || '').length === 40 ? 240 : 40
+      if (attempts >= maxAttempts) {
         setPollingTarget('')
         toast && toast('等待更新超时，请稍后刷新页面查看当前版本', 'err')
       }
@@ -614,13 +627,26 @@ return function QQHubUpdaterPanel({ toast, reload }) {
     }
   }
 
-  const startUpdate = async (targetRelease, { allowDowngrade = false } = {}) => {
+  const startUpdate = async (targetRelease, options) => {
+    const opts = options || {}
+    const allowDowngrade = opts.allowDowngrade === true
     if (!targetRelease || !targetRelease.version) return
-    const curVer = data && data.currentVersion ? `v${data.currentVersion}` : '当前版本'
-    const actionWord = allowDowngrade ? '切换' : '更新'
-    const betaTip = targetRelease.prerelease ? '\n注意：目标为 Beta 测试版，可能包含实验性改动。' : ''
+    const isDev = Boolean(targetRelease.dev)
+    const targetId = isDev ? (targetRelease.commit || targetRelease.tag) : targetRelease.version
+    const targetText = isDev
+      ? ('main 提交 ' + (targetRelease.shortSha || String(targetId).slice(0, 7)))
+      : ('v' + targetRelease.version)
+    const currentSha = isDev && data && data.dev && data.dev.installedSha ? data.dev.installedSha : ''
+    const curVer = currentSha
+      ? ('提交 ' + currentSha.slice(0, 7))
+      : (data && data.currentVersion ? ('v' + data.currentVersion) : '当前版本')
+    const actionWord = allowDowngrade ? '切换' : (isDev ? '安装' : '更新')
+    const betaTip = targetRelease.prerelease && !isDev ? '\n注意：目标为 Beta 测试版，可能包含实验性改动。' : ''
+    const devTip = isDev
+      ? '\n开发版会从 GitHub 现场拉取 main 提交（pnpm + git），可能要几分钟，期间面板和 QQ 会短暂断开，装完自动恢复。'
+      : ''
     const ok = typeof confirm === 'function'
-      ? confirm(`确定将 QQ Hub 从 ${curVer} ${actionWord}到 v${targetRelease.version}？${betaTip}\n配置、人格与记忆数据都会完整保留；若安装失败将自动回滚。`)
+      ? confirm('确定将 QQ Hub 从 ' + curVer + ' ' + actionWord + '到 ' + targetText + '？' + betaTip + devTip + '\n配置、人格与记忆数据都会完整保留；若安装失败将自动回滚。')
       : true
     if (!ok) return
 
@@ -628,7 +654,7 @@ return function QQHubUpdaterPanel({ toast, reload }) {
     setJustUpdatedTo('')
     try {
       const r = await call('/update', {
-        version: targetRelease.version,
+        version: targetId,
         channel: data.channel,
         allowDowngrade,
       })
@@ -636,8 +662,8 @@ return function QQHubUpdaterPanel({ toast, reload }) {
         toast && toast((r && r.message) || '更新启动失败', 'err')
         return
       }
-      toast && toast(r.message || `正在更新到 v${targetRelease.version}…`, 'ok')
-      setPollingTarget(targetRelease.version)
+      toast && toast(r.message || ('正在更新到 ' + targetText + '…'), 'ok')
+      setPollingTarget(targetId)
       await fetchState({ silent: true })
     } catch (e) {
       toast && toast('触发更新失败：' + e.message, 'err')
@@ -657,16 +683,24 @@ return function QQHubUpdaterPanel({ toast, reload }) {
   const history = Array.isArray(data.history) ? data.history : []
   const isUpdating = Boolean(pollingTarget || (data.updating && data.updating.inProgress))
   const updatingTo = pollingTarget || (data.updating && data.updating.to) || ''
-  const channelLabel = data.channel === 'beta' ? 'Beta 测试版' : '稳定版'
+  const isDevChannel = data.channel === 'dev'
+  const devInfo = data.dev || null
+  const latestLabel = latest
+    ? (isDevChannel ? ('main 提交 ' + (latest.shortSha || (latest.tag || '').slice(0, 7))) : ('v' + latest.version))
+    : '暂无'
+  const channelLabel = isDevChannel ? '开发版（main）' : (data.channel === 'beta' ? 'Beta 测试版' : '稳定版')
+  const updatingLabel = data.updating && data.updating.stage === 'download' && data.updating.received
+    ? ('正在下载安装包 ' + fmtSize(data.updating.received) + (data.updating.total ? ' / ' + fmtSize(data.updating.total) : ''))
+    : ('正在更新' + (isDevChannel && updatingTo ? '到 main 提交 ' + String(updatingTo).slice(0, 7) : (updatingTo ? '到 v' + updatingTo : '…')))
 
   // 状态胶囊
   let statusPill
   if (isUpdating) {
-    statusPill = h('span', { className: 'ab-pill' }, `正在更新 v${updatingTo}`)
+    statusPill = h('span', { className: 'ab-pill' }, updatingLabel)
   } else if (data.lastError && !latest) {
     statusPill = h('span', { className: 'ab-pill err' }, '检查失败')
   } else if (data.hasUpdate && latest) {
-    statusPill = h('span', { className: 'ab-pill warn' }, `可更新 v${latest.version}`)
+    statusPill = h('span', { className: 'ab-pill warn' }, '可更新 ' + latestLabel)
   } else if (data.relation === 'ahead-of-channel') {
     statusPill = h('span', { className: 'ab-pill' }, '高于当前通道')
   } else if (data.relation === 'up-to-date') {
@@ -678,7 +712,7 @@ return function QQHubUpdaterPanel({ toast, reload }) {
   // 历史记录过滤
   const stableHistCount = history.filter((x) => !x.prerelease).length
   const betaHistCount = history.filter((x) => x.prerelease).length
-  const visibleHistory = data.channel === 'beta'
+  const visibleHistory = data.channel === 'beta' || data.channel === 'dev'
     ? history.filter((x) => histFilter === 'all' || (histFilter === 'beta' ? x.prerelease : !x.prerelease))
     : history
   const anyHistOpen = visibleHistory.some((x) => openHist[x.version])
@@ -707,14 +741,20 @@ return function QQHubUpdaterPanel({ toast, reload }) {
           h('div', { className: 'qu-tile-lbl' },
             h('span', null, '当前版本'),
             h('span', { className: 'qu-tag ' + (data.currentIsBeta ? 'beta' : 'ok') }, data.currentIsBeta ? 'Beta' : '稳定版')),
-          h('div', { className: 'qu-tile-val' }, 'v' + (data.currentVersion || '—')),
-          h('div', { className: 'qu-tile-sub', title: env.source || '' }, env.modeLabel || '未知安装方式')),
+          h('div', { className: 'qu-tile-val' }, (isDevChannel && data.dev && data.dev.installedSha)
+            ? ('提交 ' + data.dev.installedSha.slice(0, 7))
+            : ('v' + (data.currentVersion || '—'))),
+          h('div', { className: 'qu-tile-sub', title: env.source || '' },
+            (isDevChannel && data.dev && data.dev.installedSha ? ('v' + (data.currentVersion || '—') + ' · ') : '') + (env.modeLabel || '未知安装方式'))),
         h('div', { className: 'qu-tile' },
           h('div', { className: 'qu-tile-lbl' },
             h('span', null, channelLabel + '最新'),
             latest ? h('span', { className: 'qu-tag ' + (latest.prerelease ? 'beta' : 'ok') }, latest.prerelease ? 'Beta' : '正式版') : null),
-          h('div', { className: 'qu-tile-val' }, latest ? 'v' + latest.version : '暂无记录'),
-          h('div', { className: 'qu-tile-sub' }, latest && latest.publishedAt ? '发布于 ' + fmtDate(latest.publishedAt) : (data.repo || ''))),
+          h('div', { className: 'qu-tile-val' }, latest ? latestLabel : '暂无记录'),
+          h('div', { className: 'qu-tile-sub', title: latest && latest.name ? latest.name : '' },
+            latest && isDevChannel
+              ? ((latest.name || '') + (latest.publishedAt ? ' · ' + fmtDate(latest.publishedAt) : ''))
+              : (latest && latest.publishedAt ? '发布于 ' + fmtDate(latest.publishedAt) : (data.repo || '')))),
         h('div', { className: 'qu-tile' },
           h('div', { className: 'qu-tile-lbl' }, h('span', null, '上次检查')),
           h('div', { className: 'qu-tile-val' }, fmtAgo(data.lastCheckedAt)),
@@ -723,7 +763,7 @@ return function QQHubUpdaterPanel({ toast, reload }) {
       // 通道切换
       h(Row, {
         label: '更新通道',
-        hint: '稳定版仅追踪正式 Release；Beta 测试版包含测试构建（-test / -beta）与正式版中的最新版本。',
+        hint: '稳定版只跟正式 Release；Beta 测试版含测试构建（-test / -beta）；开发版直接跟 main 分支最新提交，还没发版也能装。',
       },
         h(Seg, {
           value: data.channel || 'stable',
@@ -733,20 +773,28 @@ return function QQHubUpdaterPanel({ toast, reload }) {
           },
         })),
 
+      // 开发版说明：版本号以提交号为准
+      isDevChannel ? h('div',{  className: 'ab-note', style: { marginTop: 10 } },
+        h('b', null, '开发版说明：'),
+        devInfo && devInfo.error
+          ? ('读取 main 分支失败：' + devInfo.error)
+          : ('直接安装 main 最新提交 ' + ((devInfo && devInfo.shortSha) || '—') + '。main 的 package.json 往往还是上一个发版的版本号，装好后版本号不会变高，一切以提交号为准；每次安装都由 pnpm 从 GitHub 拉该提交，可能耗时数分钟。'))
+        : null,
+
       // 实时进度 / 结果提示条
       isUpdating ? h('div', { className: 'ab-note', style: { marginTop: 10 } },
         h('span', { className: 'qu-dot-pulse' }),
-        h('b', null, `正在更新到 v${updatingTo}…`),
+        h('b', null, updatingLabel + '…'),
         ' 插件热重载期间连接会短暂断开几秒，页面会自动轮询直到恢复，请勿重复点击。') : null,
 
       justUpdatedTo && !isUpdating ? h('div', { className: 'ab-note', style: { marginTop: 10 } },
         h('div', { className: 'ab-flex', style: { flexWrap: 'wrap', gap: 8 } },
-          h('span', null, h('b', null, `更新完成：v${justUpdatedTo}`), '。建议刷新页面以加载最新版前端界面。'),
+          h('span', null, h('b', null, '更新完成：' + fmtTargetLabel(justUpdatedTo)), '。建议刷新页面以加载最新版前端界面。'),
           h('div', { className: 'ab-spacer' }),
           h(Btn, { small: true, kind: 'primary', onClick: () => typeof window !== 'undefined' && window.location.reload() }, '刷新面板'))) : null,
 
       !isUpdating && data.lastUpdate && data.lastUpdate.restartRequired ? h('div', { className: 'ab-note warn', style: { marginTop: 10 } },
-        h('b', null, `已安装 v${data.lastUpdate.to}`), '：当前环境未启用 HMR 热重载，重启 DSH 后生效。') : null,
+        h('b', null, '已安装 ' + fmtTargetLabel(data.lastUpdate.to)), '：当前环境未启用 HMR 热重载，重启 DSH 后生效。') : null,
 
       !isUpdating && data.lastUpdate && data.lastUpdate.ok === false ? h('div', { className: 'ab-note err', style: { marginTop: 10 } },
         h('b', null, '上次更新未成功：'), data.lastUpdate.message || '请查看日志') : null,
@@ -769,14 +817,14 @@ return function QQHubUpdaterPanel({ toast, reload }) {
               kind: 'primary',
               disabled: !!busy || isUpdating,
               onClick: () => startUpdate(latest, { allowDowngrade: false }),
-            }, busy === 'update' ? '正在准备更新…' : `立即更新到 v${latest.version}`)
+            }, busy === 'update' ? '正在准备更新…' : (isDevChannel ? ('安装 ' + latestLabel) : ('立即更新到 ' + latestLabel)))
           : null,
         h(Btn, {
           kind: !(data.hasUpdate && env.supported && latest && latest.installable !== false) ? 'primary' : undefined,
           disabled: !!busy || isUpdating,
           onClick: () => checkUpdates(),
         }, busy === 'check' ? '检查中…' : '检查更新'),
-        data.relation === 'ahead-of-channel' && latest && env.supported && latest.installable !== false
+        !isDevChannel && data.relation === 'ahead-of-channel' && latest && env.supported && latest.installable !== false
           ? h(Btn, {
               disabled: !!busy || isUpdating,
               onClick: () => startUpdate(latest, { allowDowngrade: true }),
@@ -854,6 +902,17 @@ return function QQHubUpdaterPanel({ toast, reload }) {
               onChange: (e) => setWindowInput(e.target.value),
             }),
             h(Btn, { small: true, disabled: !!busy, onClick: () => saveConfig({ autoUpdateWindow: windowInput }) }, '保存')),
+          h(Row,{ 
+            label: '下载代理',
+            hint: '检查更新与离线包下载用的 HTTP(S) 代理，形如 http://proxy.example.com:7890；留空则沿用「模块市场」里的代理（当前：' + (data.proxy || '未配置') + '）。',
+          },
+            h('input',{ 
+              className: 'ab-input',
+              placeholder: 'http://proxy.example.com:7890（留空沿用模块市场代理）',
+              value: proxyInput,
+              onChange: (e) => setProxyInput(e.target.value),
+            }),
+            h(Btn,{  small: true, disabled: !!busy, onClick: () => saveConfig({ httpProxy: proxyInput }) }, '保存')),
           h(Row, {
             label: 'GitHub 下载镜像前缀',
             hint: '离线包（.tgz）升级时可选填写公网 HTTPS 加速前缀；留空直连 GitHub。',
@@ -885,7 +944,7 @@ return function QQHubUpdaterPanel({ toast, reload }) {
 
     // ---------------- 3. 当前通道最新更新日志（可折叠，默认展开） ----------------
     h(FoldCard, {
-      title: latest ? `更新日志 · v${latest.version}` : '更新日志',
+      title: latest ? ('更新日志 · ' + latestLabel) : '更新日志',
       desc: latest && latest.name && latest.name !== 'Release v' + latest.version && latest.name !== 'v' + latest.version
         ? latest.name
         : `当前所选「${channelLabel}」通道的最新版本变更说明。`,

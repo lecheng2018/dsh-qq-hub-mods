@@ -4,7 +4,7 @@
 //   3. 全部不可达时回退到上次缓存或本机已安装的 CHANGELOG.md（只读展示历史记录）
 
 import { existsSync, readFileSync } from 'node:fs'
-import { isPrerelease, normalizeVersion, sortReleases } from './semver.mjs'
+import{  isPrerelease, normalizeVersion, shortSha, sortReleases } from './semver.mjs'
 
 const DEFAULT_TIMEOUT_MS = 12_000
 const MAX_API_BYTES = 2 * 1024 * 1024
@@ -384,4 +384,92 @@ export async function resolveTagCommitSha({
     if (FULL_SHA_RE.test(tagObj?.object?.sha || '')) return tagObj.object.sha.toLowerCase()
   }
   throw new Error(`无法从 tag ${tag} 获取 40 位提交哈希`)
+}
+
+/**
+ * 读 main 分支最新提交（开发版通道用）：
+ *   GET /repos{/repo}/commits/main 拿 sha 与提交说明，package.json 拿版本号（raw → jsDelivr）。
+ * 任一环节失败都只影响本功能，返回 ok:false + 原因，不影响稳定版/Beta 检查。
+ */
+export async function fetchMainCommit(options) {
+  const opts = options || {}
+  const repo = opts.repo
+  const fetchImpl = opts.fetchImpl || fetch
+  const timeoutMs = opts.timeoutMs || DEFAULT_TIMEOUT_MS
+  const headers ={ Accept: 'application/vnd.github+json', 'User-Agent': 'dsh-qq-hub-updater' }
+
+  let commit = null
+  let error = ''
+  try {
+    const res = await fetchTextWithLimit('https://api.github.com/repos/' + repo + '/commits/main', { fetchImpl, headers, timeoutMs, maxBytes: 512 * 1024 })
+    if (!res.ok) throw new Error(res.status === 403 ? 'GitHub API 触发频率限制（403）' : 'GitHub API 返回 HTTP ' + res.status)
+    commit = JSON.parse(res.text)
+  } catch (e) {
+    error = e && e.message ? e.message : String(e)
+  }
+  if (!commit || typeof commit !== 'object') return{ ok: false, error: '读取 main 分支提交失败：' + (error || '返回格式异常') }
+
+  const sha = String(commit.sha || '').toLowerCase()
+  if (!/^[0-9a-f]+$/.test(sha) || sha.length !== 40) return{ ok: false, error: '读取 main 分支提交失败：sha 异常' }
+
+  const rawMessage = String(commit.commit && commit.commit.message || '').trim()
+  const subject = rawMessage.split('\n')[0].trim()
+  const date = String(commit.commit && commit.commit.committer && commit.commit.committer.date || commit.commit && commit.commit.author && commit.commit.author.date || '')
+
+  let version = ''
+  for (const base of ['https://raw.githubusercontent.com/' + repo + '/main', 'https://cdn.jsdelivr.net/gh/' + repo + '@main']) {
+    try {
+      const pkgRes = await fetchTextWithLimit(base + '/package.json', { fetchImpl, headers:{ 'User-Agent': 'dsh-qq-hub-updater' }, timeoutMs, maxBytes: 256 * 1024 })
+      if (!pkgRes.ok) continue
+      version = normalizeVersion(JSON.parse(pkgRes.text).version)
+      if (version) break
+    } catch (e) { continue }
+  }
+
+  return {
+    ok: true,
+    sha,
+    shortSha: shortSha(sha),
+    subject,
+    message: rawMessage,
+    date,
+    htmlUrl: 'https://github.com/' + repo + '/commit/' + sha,
+    version,
+    error: '',
+  }
+}
+
+/**
+ * 把 main 提交信息包成一条「发布条目」，让面板与更新链路复用同一套数据结构。
+ * - tag 用 40 位 sha：安装来源就是 github:repo#<sha>
+ * - version 用 main 的 package.json 版本号（未发版时可能比当前已装版本低，属正常）
+ */
+export function mainReleaseEntry(main, options) {
+  const opts = options || {}
+  const repo = opts.repo || ''
+  const info = main ||{ }
+  if (!info.ok || !info.sha) return null
+  const against = String(opts.latestReleased || '').trim()
+  const lines = [info.subject || '(无提交说明)']
+  const rest = String(info.message || '').split('\n').slice(1).join('\n').trim()
+  if (rest) lines.push('', rest)
+  if (against) lines.push('', '对比最近正式发布：v' + against + '（开发版包含其后的全部提交）')
+  return {
+    id: 'main:' + info.sha,
+    tag: info.sha,
+    version: info.version || normalizeVersion(opts.currentVersion) || '0.0.0',
+    name: '开发版 · ' + (info.shortSha || info.sha.slice(0, 7)) + ' ' + (info.subject || ''),
+    prerelease: true,
+    publishedAt: info.date || '',
+    targetCommitish: info.sha,
+    htmlUrl: info.htmlUrl || (repo ? 'https://github.com/' + repo : ''),
+    body: lines.join('\n'),
+    tarballAsset: null,
+    sha256Asset: null,
+    installable: true,
+    source: 'github-main',
+    dev: true,
+    commit: info.sha,
+    shortSha: info.shortSha || info.sha.slice(0, 7),
+  }
 }

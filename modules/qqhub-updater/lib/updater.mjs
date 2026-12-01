@@ -7,13 +7,13 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
-import { compareSemver, normalizeVersion, validateMirrorPrefix } from './semver.mjs'
+import{  compareSemver, normalizeVersion, pinnedShaOf, shortSha, validateMirrorPrefix } from './semver.mjs'
 import { fetchTextWithLimit, isAllowedGitHubAssetUrl, resolveTagCommitSha } from './releases.mjs'
 
 const FULL_COMMIT_HASH_RE = /#(?:[^#]*&)?([0-9a-f]{40})(?:&|$)/i
 const TARBALL_SOURCE_RE = /\.(?:tgz|tar\.gz)(?:#.*)?$/i
 const MAX_TARBALL_BYTES = 30 * 1024 * 1024
-const DOWNLOAD_TIMEOUT_MS = 60_000
+const DOWNLOAD_TIMEOUT_MS = 180_000
 const SAFE_VERSION_FILE_RE = /[^0-9A-Za-z._-]+/g
 
 /** 探测当前 DSH 中 dsh-qq-hub 的安装方式与是否支持一键/自动更新。 */
@@ -151,15 +151,25 @@ export async function inspectInstallEnvironment({ dsh, pkgName = 'dsh-qq-hub' } 
   }
 }
 
-/** 构造不同平台的手动更新命令（在无法自动更新或用户想手动执行时展示）。 */
-export function buildManualCommands({ repo, release } = {}) {
-  const safeRepo = repo || 'lecheng2018/dsh-qq-hub'
-  const refSuffix = release?.tag && release?.prerelease ? `#${release.tag}` : ''
-  const spec = `github:${safeRepo}${refSuffix}`
+/** 构造手动更新命令：按当前平台与 profile 生成，不再写死 Windows 桌面版。 */
+export function buildManualCommands(options) {
+  const opts = options || {}
+  const safeRepo = opts.repo || 'lecheng2018/dsh-qq-hub'
+  const release = opts.release || null
+  const profile = opts.profile || 'web'
+  const platform = opts.platform || process.platform
+  const isDev = Boolean(release && release.dev)
+  let refSuffix = ''
+  if (isDev && release.commit) refSuffix = '#' + release.commit
+  else if (release && release.tag && release.prerelease) refSuffix = '#' + release.tag
+  const spec = 'github:' + safeRepo + refSuffix
+  const windows = '& "$env:LOCALAPPDATA\\Programs\\DeepSeek Harness\\resources\\runtime\\cli\\bin\\dsh.cmd" plugin --profile ' + profile + ' add ' + spec
+  const linux = 'dsh plugin --profile ' + profile + ' add ' + spec
   return {
-    windows: `& "$env:LOCALAPPDATA\\Programs\\DeepSeek Harness\\resources\\runtime\\cli\\bin\\dsh.cmd" plugin --profile desktop add ${spec}`,
-    linux: `dsh plugin --profile web add ${spec}`,
-    tarballUrl: release?.tarballAsset?.url || `https://github.com/${safeRepo}/releases`,
+    windows,
+    linux,
+    current: platform === 'win32' ? windows : linux,
+    tarballUrl: (release && release.tarballAsset && release.tarballAsset.url) || ('https://github.com/' + safeRepo + '/releases'),
   }
 }
 
@@ -212,6 +222,7 @@ export async function downloadAndVerifyTarball({
   mirrorPrefix = '',
   fetchImpl = fetch,
   timeoutMs = DOWNLOAD_TIMEOUT_MS,
+  onProgress = null,
 } = {}) {
   const asset = release?.tarballAsset
   if (!asset || !isAllowedGitHubAssetUrl(asset.url)) {
@@ -228,12 +239,25 @@ export async function downloadAndVerifyTarball({
   const tmpPath = `${finalPath}.tmp-${Date.now()}`
 
   const downloadUrl = applyMirror(asset.url, mirrorPrefix)
-  const res = await fetchImpl(downloadUrl, {
-    headers: { 'User-Agent': 'dsh-qq-hub-updater' },
-    signal: AbortSignal.timeout(timeoutMs),
-    redirect: 'follow',
-  })
-  if (!res.ok) throw new Error(`下载安装包失败（HTTP ${res.status}）`)
+  // 一次失败（超时 / 连接被重置 / 5xx）重试一次：GitHub 到国内链路抖动很常见
+  let res = null
+  let downloadError = null
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const attemptRes = await fetchImpl(downloadUrl, {
+        headers: { 'User-Agent': 'dsh-qq-hub-updater' },
+        signal: AbortSignal.timeout(timeoutMs),
+        redirect: 'follow',
+      })
+      if (!attemptRes.ok) throw new Error('下载安装包失败（HTTP ' + attemptRes.status + '）')
+      res = attemptRes
+      break
+    } catch (error) {
+      downloadError = error
+      if (attempt === 1) await new Promise((done) => setTimeout(done, 1500))
+    }
+  }
+  if (!res) throw downloadError || new Error('下载安装包失败')
   const cl = Number(res.headers?.get?.('content-length') || 0)
   if (Number.isFinite(cl) && cl > MAX_TARBALL_BYTES) {
     throw new Error(`安装包超过大小上限（${Math.round(cl / 1024 / 1024)} MB）`)
@@ -253,6 +277,7 @@ export async function downloadAndVerifyTarball({
         try { await reader.cancel() } catch {}
         throw new Error('安装包超过 30 MB 上限，已中止下载')
       }
+      if (onProgress) onProgress(total)
       hash.update(buf)
       chunks.push(buf)
     }
@@ -261,6 +286,7 @@ export async function downloadAndVerifyTarball({
     const buf = Buffer.from(ab)
     if (buf.length > MAX_TARBALL_BYTES) throw new Error('安装包超过 30 MB 上限')
     total = buf.length
+    if (onProgress) onProgress(total)
     hash.update(buf)
     chunks.push(buf)
   }
@@ -306,6 +332,7 @@ export async function prepareUpdatePlan({
   mirrorPrefix = '',
   shaCache = {},
   fetchImpl = fetch,
+  onProgress = null,
 } = {}) {
   if (!env?.supported) {
     return { ok: false, message: env?.reason || '当前安装环境不支持自动更新' }
@@ -316,6 +343,33 @@ export async function prepareUpdatePlan({
   if (release.installable === false) {
     return { ok: false, message: `版本 v${release.version} 仅来自更新日志记录，未关联可安装的 GitHub Release` }
   }
+  // 开发版（main 分支）：main 的 package.json 版本号可能低于当前已装版本（还没发版），
+  // 所以按提交 SHA 判断新旧，并始终走 remove + installGit（DSH updateBundle 只接受更高版本号）。
+  if (release.dev || release.source === 'github-main') {
+    const devSha = String(release.commit || release.targetCommitish || '').toLowerCase()
+    if (!/^[0-9a-f]+$/.test(devSha) || devSha.length !== 40) {
+      return { ok: false, message: '开发版目标缺少提交哈希，无法安装' }
+    }
+    const installedSha = pinnedShaOf(env.source)
+    if (installedSha && installedSha === devSha) {
+      return { ok: false, message: '当前已经是 main 最新提交（' + shortSha(devSha) + '），无需更新' }
+    }
+    return {
+      ok: true,
+      plan: {
+        strategy: 'reinstall',
+        from: installedSha ? ('提交 ' + shortSha(installedSha)) : (normalizeVersion(currentVersion) || String(currentVersion || '')),
+        to: release.version,
+        tag: devSha,
+        spec: 'github:' + repo + '#' + devSha,
+        sha: devSha,
+        previousSpec: env.source,
+        dev: true,
+        methodLabel: '开发版 Git 安装（' + shortSha(devSha) + '）',
+      }
+    }
+  }
+
   const cur = normalizeVersion(currentVersion)
   const cmp = cur ? compareSemver(release.version, cur) : 1
   if (cmp === 0) {
@@ -373,6 +427,7 @@ export async function prepareUpdatePlan({
       downloadDir,
       mirrorPrefix,
       fetchImpl,
+      onProgress,
     })
     return {
       ok: true,
@@ -428,6 +483,8 @@ function summarizeChangeError(res) {
  * 但 DSH pluginManager 属于宿主根上下文，Promise 会继续跑完并重新激活新版本。
  */
 export async function executeUpdatePlan({ pluginManager, hmr, pkgName = 'dsh-qq-hub', plan } = {}) {
+  // 开发版按提交号说话，正式版/Beta 按版本号说话
+  const targetText = plan.dev && plan.tag ? ('main 提交 ' + shortSha(plan.tag)) : ('v' + plan.to)
   const base = {
     from: plan.from,
     to: plan.to,
@@ -482,7 +539,7 @@ export async function executeUpdatePlan({ pluginManager, hmr, pkgName = 'dsh-qq-
           restartRequired: app === 'restart-required',
           restored: false,
           finishedAt: Date.now(),
-          message: app === 'restart-required' ? `已安装 v${plan.to}，重启 DSH 后生效` : `已切换到 v${plan.to}`,
+          message: app === 'restart-required' ? ('已安装 ' + targetText + '，重启 DSH 后生效') : ('已切换到 ' + targetText),
         }
       }
       // 安装失败：尽量自动回滚到旧 source
@@ -501,7 +558,7 @@ export async function executeUpdatePlan({ pluginManager, hmr, pkgName = 'dsh-qq-
         restartRequired: false,
         restored,
         finishedAt: Date.now(),
-        message: `安装 v${plan.to} 失败：${summarizeChangeError(installed)}${restored ? '，已自动恢复旧版本' : ''}`,
+        message: '安装 ' + targetText + ' 失败：' + summarizeChangeError(installed) + (restored ? '，已自动恢复旧版本' : ''),
       }
     }
 
@@ -517,8 +574,8 @@ export async function executeUpdatePlan({ pluginManager, hmr, pkgName = 'dsh-qq-
       restored: false,
       finishedAt: Date.now(),
       message: ok
-        ? (app === 'restart-required' ? `已安装 v${plan.to}，重启 DSH 后生效` : `已更新到 v${plan.to}`)
-        : `安装 v${plan.to} 失败：${summarizeChangeError(installed)}`,
+        ? (app === 'restart-required' ? ('已安装 ' + targetText + '，重启 DSH 后生效') : ('已更新到 ' + targetText))
+        : ('安装 ' + targetText + ' 失败：' + summarizeChangeError(installed)),
     }
   } catch (error) {
     return {
@@ -543,6 +600,7 @@ export function createStateStore(filePath) {
     lastError: '',
     lastCheckedAt: 0,
     releases: [],
+    main: null,
     shaCache: {},
     lastNotifiedVersion: '',
     lastFailedVersion: '',
