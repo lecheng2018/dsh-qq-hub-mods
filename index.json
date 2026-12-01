@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generatedAt": "2026-11-28T19:32:56.889Z",
+  "generatedAt": "2026-12-01T16:28:13.873Z",
   "assetsBase": "https://github.com/lecheng2018/dsh-qq-hub-mods/releases/download/",
   "modules": [
     {
@@ -120,12 +120,11 @@
     },
     {
       "id": "distill",
-      "name": "群友蒸馏（测试版）",
-      "version": "1.0.0-beta.6",
-      "description": "【测试版】移植 MaiBot 语感提炼机制，高信噪比提取群友接话习惯与口癖，设置频次门槛，绝不强行加戏。",
+      "name": "群友蒸馏",
+      "version": "2.0.0",
+      "description": "按群独立、高信噪比提炼群友短口癖与接话节奏：严格隔离机器人/广告/具体台词，带冷却、概率门禁与复读防线，宁缺毋滥。",
       "category": "persona",
       "tags": [
-        "beta",
         "distill",
         "maibot",
         "persona",
@@ -141,10 +140,10 @@
         "panel"
       ],
       "replacesBuiltin": false,
-      "path": "distill-v1.0.0-beta.6/distill.zip",
-      "sha256": "91a9d3495fe88694789359fcc6fd538722c2a43730b708a532dfbd25293efe9b",
-      "size": 30637,
-      "commit": "88f0a5e25ab6827c8a5bfdac8552f3117dacff35"
+      "path": "distill-v2.0.0/distill.zip",
+      "sha256": "6ac81262b469a19f1aace87ccc45dcd11cbba6ef77afa093b70c2dbee1c31f11",
+      "size": 30694,
+      "commit": "b66177613c239f0ea123a620d17c66d29f17d501"
     },
     {
       "id": "douyin",
