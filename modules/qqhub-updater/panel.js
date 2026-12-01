@@ -728,6 +728,18 @@ return function QQHubUpdaterPanel({ toast, reload }) {
 
   const manual = data.manual || {}
 
+  const currentSha = data.currentSha || (devInfo && devInfo.installedSha) || ''
+  const showCurrentSha = Boolean((isDevChannel || data.currentIsDev) && currentSha)
+  const curTagClass = data.currentIsDev ? '' : (data.currentIsBeta ? 'beta' : 'ok')
+  const curTagText = data.currentIsDev ? '开发版' : (data.currentIsBeta ? 'Beta' : '稳定版')
+  const latestTagClass = latest ? (latest.dev ? '' : (latest.prerelease ? 'beta' : 'ok')) : ''
+  const latestTagText = latest ? (latest.dev ? '开发版' : (latest.prerelease ? 'Beta' : '正式版')) : ''
+  const isLatestRunning = Boolean(
+    latest && (latest.dev
+      ? (latest.commit && currentSha && latest.commit === currentSha)
+      : (!data.currentIsDev && latest.version === data.currentVersion))
+  )
+
   return h('div', { className: 'qu-root' },
     // ---------------- 1. 版本与通道概览卡 ----------------
     h(Card, {
@@ -740,16 +752,16 @@ return function QQHubUpdaterPanel({ toast, reload }) {
         h('div', { className: 'qu-tile' },
           h('div', { className: 'qu-tile-lbl' },
             h('span', null, '当前版本'),
-            h('span', { className: 'qu-tag ' + (data.currentIsBeta ? 'beta' : 'ok') }, data.currentIsBeta ? 'Beta' : '稳定版')),
-          h('div', { className: 'qu-tile-val' }, (isDevChannel && data.dev && data.dev.installedSha)
-            ? ('提交 ' + data.dev.installedSha.slice(0, 7))
+            h('span', { className: 'qu-tag ' + curTagClass }, curTagText)),
+          h('div', { className: 'qu-tile-val' }, showCurrentSha
+            ? ('提交 ' + currentSha.slice(0, 7))
             : ('v' + (data.currentVersion || '—'))),
           h('div', { className: 'qu-tile-sub', title: env.source || '' },
-            (isDevChannel && data.dev && data.dev.installedSha ? ('v' + (data.currentVersion || '—') + ' · ') : '') + (env.modeLabel || '未知安装方式'))),
+            (showCurrentSha ? ('v' + (data.currentVersion || '—') + ' · ') : '') + (env.modeLabel || '未知安装方式'))),
         h('div', { className: 'qu-tile' },
           h('div', { className: 'qu-tile-lbl' },
             h('span', null, channelLabel + '最新'),
-            latest ? h('span', { className: 'qu-tag ' + (latest.prerelease ? 'beta' : 'ok') }, latest.prerelease ? 'Beta' : '正式版') : null),
+            latest ? h('span', { className: 'qu-tag ' + latestTagClass }, latestTagText) : null),
           h('div', { className: 'qu-tile-val' }, latest ? latestLabel : '暂无记录'),
           h('div', { className: 'qu-tile-sub', title: latest && latest.name ? latest.name : '' },
             latest && isDevChannel
@@ -955,8 +967,8 @@ return function QQHubUpdaterPanel({ toast, reload }) {
         : `当前所选「${channelLabel}」通道的最新版本变更说明。`,
       defaultOpen: true,
       right: latest ? h(React.Fragment, null,
-        h('span', { className: 'qu-tag ' + (latest.prerelease ? 'beta' : 'ok') }, latest.prerelease ? 'Beta' : '稳定版'),
-        latest.version === data.currentVersion ? h('span', { className: 'qu-tag' }, '当前运行') : null,
+        h('span', { className: 'qu-tag ' + latestTagClass }, latest.dev ? '开发版' : (latest.prerelease ? 'Beta' : '稳定版')),
+        isLatestRunning ? h('span', { className: 'qu-tag' }, '当前运行') : null,
         latest.publishedAt ? h('span', { className: 'ab-small ab-muted' }, fmtDate(latest.publishedAt)) : null) : null,
     },
       latest

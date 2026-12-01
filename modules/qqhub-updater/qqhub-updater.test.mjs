@@ -162,3 +162,22 @@ test('下载：sha256 不匹配要报错', async () => {
   const release ={  version: '9.9.9', tarballAsset: {  name: 'dsh-qq-hub-9.9.9.tgz', url: 'https://github.com/o/r/releases/download/v9.9.9/dsh-qq-hub-9.9.9.tgz' }, sha256Asset: {  name: 'sha256.txt', url: 'https://github.com/o/r/releases/download/v9.9.9/sha256.txt' } }
   await assert.rejects(() => downloadAndVerifyTarball({ release, downloadDir: dir, fetchImpl }), /SHA-256/)
 })
+
+test('状态视图：从 main 安装时 currentIsDev 为 true（不误标为稳定版）', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'upd-dev-state-'))
+  const pm = {
+    listBundles: async () => [{ name: 'dsh-qq-hub', installed: true, version: '1.5.3', source: 'github:lecheng2018/dsh-qq-hub#' + SHA }],
+  }
+  const instance = mod.setup({
+    version: '1.5.3',
+    dataDir: (name) => join(dir, name),
+    settings: () => ({ channel: 'dev' }),
+    config: () => ({}),
+    route: () => {},
+    dsh: { get: (k) => (k === 'pluginManager' ? pm : null) },
+  })
+  const view = await instance.state()
+  assert.equal(view.currentIsDev, true)
+  assert.equal(view.currentIsBeta, false)
+  assert.equal(view.currentSha, SHA)
+})

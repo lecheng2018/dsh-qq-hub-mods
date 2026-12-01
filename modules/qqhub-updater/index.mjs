@@ -324,6 +324,33 @@ export default {
           }
         : (state.main && state.main.error ? { error: state.main.error, installedSha: devView.installedSha || '' } : null)
 
+      const installedSha = devView.installedSha || ''
+      const knownReleaseMatch = installedSha
+        ? (state.releases || []).some((r) => r && !r.dev && (
+            (r.targetCommitish && r.targetCommitish.toLowerCase() === installedSha)
+            || (r.tag && state.shaCache && String(state.shaCache[r.tag] || '').toLowerCase() === installedSha)
+          ))
+        : false
+      const updatedAsDev = Boolean(
+        installedSha
+        && state.lastUpdate
+        && state.lastUpdate.ok
+        && state.lastUpdate.channel === 'dev'
+        && String(state.lastUpdate.tag || '').toLowerCase() === installedSha
+      )
+      const onMainCommit = Boolean(
+        installedSha
+        && state.main
+        && state.main.ok
+        && state.main.sha === installedSha
+        && !knownReleaseMatch
+      )
+      const currentIsDev = Boolean(
+        updatedAsDev
+        || onMainCommit
+        || (channel === 'dev' && installedSha && !knownReleaseMatch)
+      )
+
       const rawProxy = resolveProxy()
       const publicSettings = {
         ...settings,
@@ -335,7 +362,9 @@ export default {
         repo,
         pkgName,
         currentVersion,
-        currentIsBeta: isPrerelease(currentVersion, false),
+        currentIsBeta: !currentIsDev && isPrerelease(currentVersion, false),
+        currentIsDev,
+        currentSha: installedSha,
         currentSource: String(env.source || ''),
         settings: publicSettings,
         httpProxyHasAuth: hasProxyAuth(settings.httpProxy),
@@ -693,7 +722,7 @@ export default {
           : v.relation === 'ahead-of-channel'
             ? ('当前版本高于' + label + '最新（' + latestText + '）。')
             : ('当前已是' + label + '最新。')
-        const currentText = isDev && v.currentSource && pinnedShaOf(v.currentSource)
+        const currentText = (isDev || v.currentIsDev) && v.currentSource && pinnedShaOf(v.currentSource)
           ? ('提交 ' + shortSha(pinnedShaOf(v.currentSource)) + '（v' + v.currentVersion + '）')
           : ('v' + v.currentVersion)
         return 'QQ Hub 版本检查（' + label + '）\n当前：' + currentText + '\n通道最新：' + latestText + '\n' + statusText
