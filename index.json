@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-01T16:28:13.873Z",
+  "generatedAt": "2026-12-02T00:18:52.203Z",
   "assetsBase": "https://github.com/lecheng2018/dsh-qq-hub-mods/releases/download/",
   "modules": [
     {
@@ -372,6 +372,37 @@
       "sha256": "6ba5d2405cec63a6d6800663dc5fc84187354af9592a3a96c1fdc93fc4e58f04",
       "size": 55012,
       "commit": "8da607046ec2b554fd80f4a3ab59e4b25b69a20c"
+    },
+    {
+      "id": "qqhub-updater",
+      "name": "版本更新",
+      "version": "1.1.0",
+      "description": "检查并更新 QQ Hub 本体：稳定版 / Beta 测试版 / 开发版（跟踪 main 提交）三条通道，支持代理下载、更新进度、可折叠更新日志，并经 DSH 插件管理器执行升级与失败回滚。",
+      "category": "system",
+      "tags": [
+        "update",
+        "updater",
+        "changelog",
+        "beta",
+        "system"
+      ],
+      "author": "lecheng2018",
+      "license": "MIT",
+      "api": 1,
+      "minPluginVersion": "1.4.3",
+      "requires": [],
+      "capabilities": [
+        "network",
+        "storage",
+        "schedule",
+        "panel",
+        "command"
+      ],
+      "replacesBuiltin": false,
+      "path": "qqhub-updater-v1.1.0/qqhub-updater.zip",
+      "sha256": "d25212b13de0f381f661720f08f0cc0bbc747c79723b9d9b09423ed861e170f3",
+      "size": 50135,
+      "commit": "461bd692bd74e60c07ecea6ef2f763acabcc7d32"
     },
     {
       "id": "qzone-social",
