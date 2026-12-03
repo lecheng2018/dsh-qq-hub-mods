@@ -2,10 +2,10 @@
 // 定时看别人回她的评论并接着回；你在 QQ 里发链接，她也能点进去看完再聊。看过的、评过的都记成她的经历。
 //
 // 本文件是商店模块自带实现（1.2.0 起从插件包迁出）：插件内部的东西一律由 index.mjs 注入——
-//   store        api.lib('core/store.js')      数据目录 / JSON 读写（bili.json 位置不变）
-//   isSilence    api.lib('chat/reply.js')      她「不想说」的判定
+//   store         api.lib('core/store.js')          数据目录 / JSON 读写（bili.json 位置不变）
+//   isSilence     api.lib('chat/reply.js')          她「不想说」的判定
 //   guardOutbound api.lib('chat/identity-guard.js') 出站身份闸（B 站评论发出去撤不回）
-//   vision       ./vision.mjs 的 lookWithVision（抽帧 + 视觉描述，也带着「单独选的模型」）
+//   vision        ./vision.mjs 的 lookWithVision    （抽帧 + 视觉描述，也带着「单独选的模型」）
 // 这样模块在自己的仓库里就能测，不依赖插件进程。
 
 import { createBiliApi, findVideoId, parseCookie } from './api.mjs'
@@ -20,12 +20,32 @@ const link = (bvid) => `https://www.bilibili.com/video/${bvid}`
 // 按码点截断：`slice` 会按 UTF-16 单元切，emoji 的代理对切一半就成了孤立代理项，
 // 写进记忆再去向量化会 400（插件 #226）。clip 先规整成 well-formed 再按码点切。
 const clip = (s, n) => Array.from(String(s || '').toWellFormed()).slice(0, n).join('')
+
 /** 从模型输出里取 JSON（对象或数组），取不到返回 fallback。 */
 export function pickJson(out, fallback) {
   const s = String(out || '')
   const m = s.match(/\[[\s\S]*\]/) || s.match(/\{[\s\S]*\}/)
   if (!m) return fallback
   try { return JSON.parse(m[0]) } catch (error) { return fallback }
+}
+
+/** 清洗私聊分享文案：只去掉句首把档案称呼「主人」当私聊称呼的误用，不误伤正文内容。 */
+export function cleanShare(text, callName = '') {
+  const s = String(text || '').trim()
+  if (!s) return ''
+  const call = String(callName || '').trim()
+  if (call === '主人') return s
+  if (s === '主人') return ''
+  if (/^主人[，,、：:\s]+/.test(s)) {
+    const rest = s.replace(/^主人[，,、：:\s]+/, '').trim()
+    if (!rest) return ''
+    return call ? `${call}，${rest}` : rest
+  }
+  if (/^主人(?=你)/.test(s)) {
+    const rest = s.slice(2).trim()
+    return call ? `${call}，${rest}` : rest
+  }
+  return s
 }
 
 /** 搜到的视频按门槛过滤：播放量够、不太老、没看过。 */
@@ -57,11 +77,18 @@ export function createBili({ getConfig, hub, chatLog, memory, log, dsh, api: inj
   const file = () => dataDir('bili.json')
   const load = () => readJson(file(), () => ({ day: '', runs: 0, comments: 0, replies: 0, lastRun: 0, lastReplyCheck: 0, seen: [], repliedFeed: [], history: [] }))
   const save = (s) => writeJson(file(), s)
-  const today = (s) => { if (s.day !== dayKey()) Object.assign(s, { day: dayKey(), runs: 0, comments: 0, replies: 0 }) ; return s }
+  const today = (s) => { if (s.day !== dayKey()) Object.assign(s, { day: dayKey(), runs: 0, comments: 0, replies: 0 }); return s }
   let busy = false
   let login = { at: 0, value: { isLogin: false, uname: '' } }
 
   const owner = () => getConfig().ownerName || '主人'
+  // 分享给私聊时的称呼：优先用 bili.shareCallName，其次用非「主人」的 ownerName，否则留空（省略主语）
+  const shareCall = () => {
+    const custom = String(cfg().shareCallName || '').trim()
+    if (custom) return custom
+    const name = String(getConfig().ownerName || '').trim()
+    return name && name !== '主人' ? name : ''
+  }
 
   // 出站身份闸（S1）：B 站评论全网可见且撤不回，正文里出现主人/别人的账号标识一律不发。
   const guard = (text) => {
@@ -233,10 +260,20 @@ export function createBili({ getConfig, hub, chatLog, memory, log, dsh, api: inj
       s.seen = [...seen].slice(-500)
       if (!looked.length) return { ok: false, message: '视频都打不开' }
       const commentLeft = c.comment && canPost(s) ? Math.max(0, c.maxCommentsPerDay - s.comments) : 0
+      // 单轮最多私聊分享条数：默认 1 条；设为 0 或关掉 shareToOwner 则本轮不发私聊
+      const rawMaxShares = c.maxSharesPerRun
+      const maxShares = rawMaxShares === undefined || rawMaxShares === null || rawMaxShares === ''
+        ? 1
+        : Math.max(0, Number(rawMaxShares) || 0)
+      const shareLeft = c.shareToOwner && getConfig().ownerQQ ? maxShares : 0
+      const callName = shareCall()
+      const shareFieldHint = shareLeft > 0
+        ? `"share":"想顺手私聊发${callName ? `给${callName}` : '过去'}的话（用平时私聊的自然随口语气，简短一两句；上方记忆里的「主人」只是档案称呼，绝不要把「主人」两个字写进正文；觉得一般就留空字符串）"`
+        : '"share":"（本轮不分享，一律留空字符串）"'
       const out = await think(`你在 B 站刷到了这几个视频：\n\n${looked.map((x, i) => `【${i + 1}】${x.digest}`).join('\n\n')}\n\n` +
-        `看完说说你的想法。对每个视频给一个对象：{"i":序号, "feeling":"一句你的真实感受", "comment":"想在视频下发的评论（像普通观众，一两句、别打广告，不想评就空字符串）", "share":"想私聊分享给${owner()}的话（觉得${owner()}会喜欢才写，不然空字符串）", "remember":"值得记住的一件事（没有就空字符串）"}。` +
-        `remember 是写给你**将来自己**的：主人问起「你最近看啥了」、或群里聊到相关话题时，你会靠它想起这次经历。所以要写「这次刷视频，真正让我停下来注意的东西」——一个具体的细节、一句戳到我的原话、一个我之前不知道的事实、或它和我已知事情的连接（「这不就是 xx 说的那个」）。别写成视频内容简介（那是摘要不是记忆），也别只有情绪（「太戳我了」戳的是什么？）。没有就空字符串，别硬凑。` +
-        `这次最多评论 ${commentLeft} 个。只输出 JSON 数组。`)
+        `看完说说你的想法。对每个视频给一个对象：{"i":序号, "feeling":"一句你的真实感受", "comment":"想在视频下发的评论（像普通观众，一两句、别打广告，不想评就空字符串）", ${shareFieldHint}, "remember":"值得记住的一件事（没有就空字符串）"}。` +
+        `remember 是写给你**将来自己**的：以后聊起「你最近看啥了」、或群里聊到相关话题时，你会靠它想起这次经历。所以要写「这次刷视频，真正让我停下来注意的东西」——一个具体的细节、一句戳到我的原话、一个我之前不知道的事实、或它和我已知事情的连接（「这不就是 xx 说的那个」）。别写成视频内容简介（那是摘要不是记忆），也别只有情绪（「太戳我了」戳的是什么？）。没有就空字符串，别硬凑。` +
+        `这次最多评论 ${commentLeft} 个，最多分享 ${shareLeft} 个（整个数组里 share 非空的项绝对不要超过 ${shareLeft} 个，宁缺毋滥）。只输出 JSON 数组。`)
       const decisions = pickJson(out, [])
       let commented = 0
       let shared = 0
@@ -279,8 +316,8 @@ export function createBili({ getConfig, hub, chatLog, memory, log, dsh, api: inj
           }
         }
         if (c.like && !getConfig().dryRun) api.likeVideo(v.aid).catch(() => {})
-        const share = String(d.share || '').trim()
-        if (share && !silent(share) && c.shareToOwner && getConfig().ownerQQ) {
+        const share = cleanShare(d.share, callName)
+        if (share && !silent(share) && shared < shareLeft && c.shareToOwner && getConfig().ownerQQ) {
           await hub.sendText(`private:${getConfig().ownerQQ}`, `${share}\n${link(v.bvid)}`)
           shared++
           record(s, { kind: 'share', title: v.title, bvid: v.bvid, text: share })
