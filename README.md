@@ -2,7 +2,7 @@
 
 [dsh-qq-hub](https://github.com/lecheng2018/dsh-qq-hub) 的官方模块市场内容仓库，集中托管社区模块源码、自动化质量/打包 CI 与 registry 索引发布流水线。
 
-* **已收录模块**：17 个可发布模块（覆盖平台巡游、社区互动、资讯工具、人格与群聊治理、投递诊断）
+* **已收录模块**：18 个可发布模块（覆盖平台巡游、社区互动、资讯工具、人格与群聊治理、输出安全、投递诊断）
 * **零运行时依赖**：仓库校验、测试、契约验收与打包脚本仅使用 Node.js 内置模块（要求 **Node.js ≥ 22**）
 * **统一质量门禁**：PR 与 `main` 共用清单校验、全量测试、宿主契约、打包验收与防中断发布流程
 
@@ -53,6 +53,7 @@
 | [distill](modules/distill/README.md)（群友蒸馏） | `2.0.0` | `persona` | `lecheng2018` | 按群独立、高信噪比提炼群友短口癖与接话节奏；严格隔离机器人/广告/具体台词，带冷却、概率门禁与复读防线 |
 | [group-engagement](modules/group-engagement/README.md)（群参与分级） | `1.1.0` | `tool` | `lecheng2018` | 群插话参与分级（`Shadow` / `TEXT_LITE` / `REACT` / `FULL`）：轻量评分声明插话形态、宿主执行；默认 `Shadow` 零副作用，数据按群隔离且有界 |
 | [group-topic-boundary](modules/group-topic-boundary/README.md)（群聊话题边界） | `1.0.0` | `manage` | `b1ghawk119` | 群聊不深入敏感政治话题，明显内容发送前转开话题；私聊不受影响，无额外模型调用 |
+| [anti-ai](modules/anti-ai/README.md)（输出安全） | `1.0.0` | `manage` | `肥鱼鱼` | `draft` / `say` 双区隔离思考草稿与最终发言，清客服腔、任务状态回显和记忆复述，认出各种「不说话」写法；装好即生效，无设置项 |
 | [delivery-inbox](modules/delivery-inbox/README.md)（投递异常） | `1.0.1` | `system` | `lecheng2018` | 只读查看未送达或送达状态不确定的消息（不提供重发），作为投递台账的排查出口 |
 
 ### 归档区（不发布）
