@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-11T07:29:08.126Z",
+  "generatedAt": "2026-12-11T07:30:49.641Z",
   "assetsBase": "https://github.com/lecheng2018/dsh-qq-hub-mods/releases/download/",
   "modules": [
     {
@@ -489,6 +489,33 @@
       "sha256": "c548710c8867031e5f7114071d46e7f9a6322d5dce339a412f89e71087347f69",
       "size": 18794,
       "commit": "d76ec5cfb0ac41ba90e63c56b68f7443bcbd60b3"
+    },
+    {
+      "id": "workgroup",
+      "name": "指挥台",
+      "version": "1.0.0",
+      "description": "把只有你和机器人两个人的 QQ 群变成她的工作台：群内每条消息必回、可单独指定模型与思考强度、按工作方式回复、群内不发任何表情。",
+      "category": "manage",
+      "tags": [
+        "指挥台",
+        "两人群",
+        "工作群",
+        "模型"
+      ],
+      "author": "asyncxt",
+      "license": "MIT",
+      "api": 1,
+      "minPluginVersion": "1.4.3",
+      "requires": [],
+      "capabilities": [
+        "schedule",
+        "command"
+      ],
+      "replacesBuiltin": false,
+      "path": "workgroup-v1.0.0/workgroup.zip",
+      "sha256": "9eaa36379a196eae035a54589fe21510270cf7437ad00f21be0d4166688f6f8c",
+      "size": 12656,
+      "commit": "1dfcb5f8cd0d824eb10f3501595edbfd7fdc58c4"
     },
     {
       "id": "xhs",
