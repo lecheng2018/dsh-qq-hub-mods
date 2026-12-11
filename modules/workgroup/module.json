@@ -1,0 +1,16 @@
+{
+  "$schema": "../../schemas/module.schema.json",
+  "id": "workgroup",
+  "name": "指挥台",
+  "version": "1.0.0",
+  "description": "把只有你和机器人两个人的 QQ 群变成她的工作台：群内每条消息必回、可单独指定模型与思考强度、按工作方式回复、群内不发任何表情。",
+  "category": "manage",
+  "tags": ["指挥台", "两人群", "工作群", "模型"],
+  "author": "asyncxt",
+  "license": "MIT",
+  "api": 1,
+  "minPluginVersion": "1.4.3",
+  "requires": [],
+  "capabilities": ["schedule", "command"],
+  "homepage": "https://github.com/aureth-labs/dsh-aurabot-qq-mods"
+}
