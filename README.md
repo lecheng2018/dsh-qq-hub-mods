@@ -2,7 +2,7 @@
 
 [dsh-qq-hub](https://github.com/lecheng2018/dsh-qq-hub) 的官方模块市场内容仓库，集中托管社区模块源码、自动化质量/打包 CI 与 registry 索引发布流水线。
 
-* **已收录模块**：18 个可发布模块（覆盖平台巡游、社区互动、资讯工具、人格与群聊治理、投递诊断）
+* **已收录模块**：20 个可发布模块（覆盖平台巡游、社区互动、资讯工具、人格与群聊治理、工作群、投递诊断与系统维护）
 * **零运行时依赖**：仓库校验、测试、契约验收与打包脚本仅使用 Node.js 内置模块（要求 **Node.js ≥ 22**）
 * **统一质量门禁**：PR 与 `main` 共用清单校验、全量测试、宿主契约、打包验收与防中断发布流程
 
@@ -27,7 +27,7 @@
 
 | 模块 | 版本 | 分类 | 作者 | 说明 |
 | --- | --- | --- | --- | --- |
-| [bili](modules/bili/README.md)（B站） | `1.2.0` | `platform` | `lecheng2018` | 看别人发的 B 站视频；定时刷、评论、回评论；抽帧看画面、发截图；按权限改头像/签名；支持独立选模型 |
+| [bili](modules/bili/README.md)（B站） | `1.3.0` | `platform` | `lecheng2018` | 看别人发的 B 站视频；定时刷、评论、回评论；抽帧看画面、发截图；按权限改头像/签名；支持独立选模型 |
 | [douyin](modules/douyin/README.md)（刷抖音） | `2.3.0` | `platform` | `lecheng2018` | 共享浏览器刷抖音：看推荐、点赞评论、评论区续聊（默认关）、分享给主人；支持打开收到的链接（需宿主 ≥ `1.4.7-test.20261121.1`） |
 | [heybox](modules/heybox/README.md)（刷小黑盒） | `1.7.0` | `platform` | `accomplish07zrh-eng` | 共享浏览器逛小黑盒：看帖与热评，点赞、评论、发帖（网页兜底）；支持谷时逛、扫码登录与浏览器验证 |
 | [hongguo](modules/hongguo/README.md)（刷红果短剧） | `0.1.2` | `platform` | `fengzhi-97` | 共享浏览器刷红果短剧：看推荐并记录已看内容，结合标题、画面帧与热评由模型判断是否私聊分享给主人 |
@@ -54,7 +54,14 @@
 | [distill](modules/distill/README.md)（群友蒸馏） | `2.0.0` | `persona` | `lecheng2018` | 按群独立、高信噪比提炼群友短口癖与接话节奏；严格隔离机器人/广告/具体台词，带冷却、概率门禁与复读防线 |
 | [group-engagement](modules/group-engagement/README.md)（群参与分级） | `1.1.0` | `tool` | `lecheng2018` | 群插话参与分级（`Shadow` / `TEXT_LITE` / `REACT` / `FULL`）：轻量评分声明插话形态、宿主执行；默认 `Shadow` 零副作用，数据按群隔离且有界 |
 | [group-topic-boundary](modules/group-topic-boundary/README.md)（群聊话题边界） | `1.0.0` | `manage` | `b1ghawk119` | 群聊不深入敏感政治话题，明显内容发送前转开话题；私聊不受影响，无额外模型调用 |
+| [workgroup](modules/workgroup/README.md)（指挥台） | `1.0.0` | `manage` | `asyncxt` | 把两人 QQ 群变成工作台：群内每条消息必回、可单独指定模型与思考强度、按工作方式回复、群内不发任何表情；群聊权限仍由宿主限定为社交档 |
 | [delivery-inbox](modules/delivery-inbox/README.md)（投递异常） | `1.0.1` | `system` | `lecheng2018` | 只读查看未送达或送达状态不确定的消息（不提供重发），作为投递台账的排查出口 |
+
+### 系统维护
+
+| 模块 | 版本 | 分类 | 作者 | 说明 |
+| --- | --- | --- | --- | --- |
+| [qqhub-updater](modules/qqhub-updater/README.md)（版本更新） | `1.1.0` | `system` | `lecheng2018` | 检查并更新 QQ Hub 本体：稳定版 / Beta / 开发版三条通道，代理下载、更新进度与失败回滚 |
 
 ### 归档区（不发布）
 
