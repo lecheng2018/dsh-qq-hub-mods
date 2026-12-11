@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rename, cp, rm, unlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rename, cp, rm, unlink, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve, basename } from 'node:path';
 import { SongLibrary, FamilySongError } from '../lib/songs/library.mjs';
@@ -9,8 +9,11 @@ import { FamilyPlayback } from '../lib/songs/playback.mjs';
 import { createLocalAudioHandler } from '../lib/songs/local-audio.mjs';
 import { SongPlaylists } from '../lib/songs/playlists.mjs';
 
+// Windows CI 的 tmpdir() 可能给 8.3 短名，而目录库保存 realpath 后的长名；
+// 两侧都规范化，比较才不受用户名短名/大小写影响。
 async function harness(t) {
-  const root = await mkdtemp(join(tmpdir(), 'music-directories-'));
+  const base = await realpath(tmpdir());
+  const root = await realpath(await mkdtemp(join(base, 'music-directories-')));
   const make = () => new DirectoryLibrary({
     primary: new SongLibrary({ root: join(root, 'primary'), workRoot: join(root, 'work'),
       describe: async source => ({ identity: { version: 'directory-test', source: { id: source.id }, voice: { role: 'mother' }, parameters: { pitch: 0 } },
@@ -19,7 +22,7 @@ async function harness(t) {
   });
   const library = make(); await library.open();
   t.after(async () => { await library.tail; await library.primary.tail;
-    assert.equal(dirname(resolve(root)), resolve(tmpdir())); assert.ok(basename(root).startsWith('music-directories-'));
+    assert.equal(dirname(resolve(root)), resolve(base)); assert.ok(basename(root).startsWith('music-directories-'));
     await rm(root, { recursive: true, force: true });
   });
   const folder = async (name, songs = { 'sample.mp3': 'synthetic-audio' }) => {
