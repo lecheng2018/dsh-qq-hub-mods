@@ -27,7 +27,7 @@
 
 | 模块 | 版本 | 分类 | 作者 | 说明 |
 | --- | --- | --- | --- | --- |
-| [bili](modules/bili/README.md)（B站） | `1.2.0` | `platform` | `lecheng2018` | 看别人发的 B 站视频；定时刷、评论、回评论；抽帧看画面、发截图；按权限改头像/签名；支持独立选模型 |
+| [bili](modules/bili/README.md)（B站） | `1.3.0` | `platform` | `lecheng2018` | 看别人发的 B 站视频；定时刷、评论、回评论；抽帧看画面、发截图；按权限改头像/签名；支持独立选模型 |
 | [douyin](modules/douyin/README.md)（刷抖音） | `2.3.0` | `platform` | `lecheng2018` | 共享浏览器刷抖音：看推荐、点赞评论、评论区续聊（默认关）、分享给主人；支持打开收到的链接（需宿主 ≥ `1.4.7-test.20261121.1`） |
 | [heybox](modules/heybox/README.md)（刷小黑盒） | `1.7.0` | `platform` | `accomplish07zrh-eng` | 共享浏览器逛小黑盒：看帖与热评，点赞、评论、发帖（网页兜底）；支持谷时逛、扫码登录与浏览器验证 |
 | [hongguo](modules/hongguo/README.md)（刷红果短剧） | `0.1.2` | `platform` | `fengzhi-97` | 共享浏览器刷红果短剧：看推荐并记录已看内容，结合标题、画面帧与热评由模型判断是否私聊分享给主人 |
