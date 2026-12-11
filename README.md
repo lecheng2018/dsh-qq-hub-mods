@@ -2,7 +2,7 @@
 
 [dsh-qq-hub](https://github.com/lecheng2018/dsh-qq-hub) 的官方模块市场内容仓库，集中托管社区模块源码、自动化质量/打包 CI 与 registry 索引发布流水线。
 
-* **已收录模块**：21 个可发布模块（覆盖平台巡游、社区互动、资讯工具、家庭音箱、人格与群聊治理、工作群、投递诊断与系统维护）
+* **已收录模块**：22 个可发布模块（覆盖平台巡游、社区互动、资讯工具、开发协作、家庭音箱、人格与群聊治理、工作群、投递诊断与系统维护）
 * **零运行时依赖**：仓库校验、测试、契约验收与打包脚本仅使用 Node.js 内置模块（要求 **Node.js ≥ 22**）
 * **统一质量门禁**：PR 与 `main` 共用清单校验、全量测试、宿主契约、打包验收与防中断发布流程
 
@@ -43,6 +43,7 @@
 | --- | --- | --- | --- | --- |
 | [ai-brief](modules/ai-brief/README.md)（AI 新闻推送） | `2.2.2` | `tool` | `chienchen-png` | 每日早晚 AI 简报：聚合知乎热榜、Bing 新闻（可选）、自定义 RSS 与全网热榜，模型筛选吐槽并转短链；群内发「早报 / 晚报」可按需触发 |
 | [api-pool](modules/api-pool/README.md)（关键词调 API 池） | `1.6.0` | `tool` | `Epiphuany` | 指定群内按关键词机械触发预设接口，直接回发文本/图片/视频/音频，不经过模型、不消耗 token |
+| [github-assistant](modules/github-assistant/README.md)（GitHub 助手） | `1.0.0` | `tool` | `HDB-Studio` | 私聊盯 CI 失败、待审 PR 与被 @，去重后汇总提醒主人；群内发 `#项目` 按别名查仓库状态，三档详细程度可调 |
 | [multi-parser](modules/multi-parser/README.md)（内容解析） | `1.0.3` | `tools` | `lecheng2018` | 自动识别 B站/微博/小红书/知乎/微信/贴吧/番茄/GitHub 等链接，发送无水印图文视频并支持 AI 上下文注入 |
 | [price-watch](modules/price-watch/README.md)（价格监控） | `1.1.0` | `tool` | `cdcp998` | 盯住商品价格与历史最低价（超级好价/早期好价/降价提醒）；`/监控价格` 与 `/查询价格` 支持多平台比价并按保留时长写入记忆 |
 | [webdig](modules/webdig/README.md)（网页挖数据） | `1.0.0` | `tool` | `RookieApe-tao` | 给个公网网址就自己去翻数据：读 robots.txt、挖页面内嵌数据与公开接口落盘成 json，回摘要与内容线索；拒绝登录态与内网地址 |
