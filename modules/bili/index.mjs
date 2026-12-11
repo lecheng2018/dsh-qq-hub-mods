@@ -16,7 +16,7 @@ import { lookWithVision, biliModelOf } from './vision.mjs'
 export default {
   id: 'bili',
   name: 'B站',
-  version: '1.2.0',
+  version: '1.3.0',
   description: '看别人发的 B 站视频；定时自己刷、评论、回评论；抽帧看画面、发截图；按权限改自己的头像 / 签名，可单独选模型（bili_watch / bili_comment / qq_send_shot / bili_set_avatar / bili_set_sign）',
   tab: 'bili',
   setup(api) {
