@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-11T07:32:44.680Z",
+  "generatedAt": "2026-12-11T08:36:15.845Z",
   "assetsBase": "https://github.com/lecheng2018/dsh-qq-hub-mods/releases/download/",
   "modules": [
     {
@@ -573,6 +573,40 @@
       "sha256": "0dd4edbd43e4dde18b2ab02c863750ed4b4638d2f885bd1bfcbb8862c99e9fec",
       "size": 85856,
       "commit": "0f9c71d97f8813c69a9982f61cffb8678bf17e02"
+    },
+    {
+      "id": "xiaoai-music",
+      "name": "小爱音箱",
+      "version": "0.16.0",
+      "description": "小爱音箱接入、歌曲与歌单播放、提醒、称呼拼音匹配与识别日志；翻唱运行环境随模块自带，不依赖宿主内置 song。",
+      "category": "creative",
+      "tags": [
+        "家庭",
+        "小爱",
+        "歌曲",
+        "提醒"
+      ],
+      "author": "YiheDD",
+      "license": "MIT",
+      "api": 1,
+      "minPluginVersion": "",
+      "requires": [],
+      "capabilities": [
+        "network",
+        "filesystem",
+        "process",
+        "storage",
+        "schedule",
+        "tools",
+        "panel",
+        "plugin-config",
+        "plugin-internals"
+      ],
+      "replacesBuiltin": false,
+      "path": "xiaoai-music-v0.16.0/xiaoai-music.zip",
+      "sha256": "3dfa20fdc8c49340f9f1900213f877b8a7825c00e43f2cba047ce8bc68e65eb0",
+      "size": 341129,
+      "commit": "894d55ff0c14422ef4887ac15ff51b19ebe4e716"
     }
   ],
   "revoked": []
