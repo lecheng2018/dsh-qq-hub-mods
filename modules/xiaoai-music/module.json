@@ -1,0 +1,30 @@
+{
+  "$schema": "../../schemas/module.schema.json",
+  "id": "xiaoai-music",
+  "name": "小爱音箱",
+  "version": "0.16.0",
+  "description": "小爱音箱接入、歌曲与歌单播放、提醒、称呼拼音匹配与识别日志；翻唱运行环境随模块自带，不依赖宿主内置 song。",
+  "author": "YiheDD",
+  "license": "MIT",
+  "api": 1,
+  "category": "creative",
+  "tags": [
+    "家庭",
+    "小爱",
+    "歌曲",
+    "提醒"
+  ],
+  "requires": [],
+  "capabilities": [
+    "network",
+    "filesystem",
+    "process",
+    "storage",
+    "schedule",
+    "tools",
+    "panel",
+    "plugin-config",
+    "plugin-internals"
+  ],
+  "homepage": "https://github.com/aureth-labs/dsh-aurabot-qq-mods/tree/main/modules/xiaoai-music"
+}
