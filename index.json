@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-11T07:30:49.641Z",
+  "generatedAt": "2026-12-11T07:32:44.680Z",
   "assetsBase": "https://github.com/lecheng2018/dsh-qq-hub-mods/releases/download/",
   "modules": [
     {
@@ -489,6 +489,33 @@
       "sha256": "c548710c8867031e5f7114071d46e7f9a6322d5dce339a412f89e71087347f69",
       "size": 18794,
       "commit": "d76ec5cfb0ac41ba90e63c56b68f7443bcbd60b3"
+    },
+    {
+      "id": "webdig",
+      "name": "网页挖数据",
+      "version": "1.0.0",
+      "description": "让她自己去一个公网网站里翻数据：先看 robots.txt，再把页面自带的数据或公开接口挖出来落盘，回一句结果摘要。只抓公开内容，不走登录态、不绕验证码、拒绝本机与内网地址。",
+      "category": "tool",
+      "tags": [
+        "抓网页",
+        "翻数据",
+        "调研"
+      ],
+      "author": "RookieApe-tao",
+      "license": "MIT",
+      "api": 1,
+      "minPluginVersion": "1.4.3",
+      "requires": [],
+      "capabilities": [
+        "network",
+        "storage",
+        "tools"
+      ],
+      "replacesBuiltin": false,
+      "path": "webdig-v1.0.0/webdig.zip",
+      "sha256": "137ec9e554816271c49718668471caeb1686c0abe93447046c6cb0fe98c32978",
+      "size": 16372,
+      "commit": "8b19c4708ebbd6aabb191124757c23d61895804b"
     },
     {
       "id": "workgroup",
