@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-02T00:18:52.203Z",
+  "generatedAt": "2026-12-11T07:29:08.126Z",
   "assetsBase": "https://github.com/lecheng2018/dsh-qq-hub-mods/releases/download/",
   "modules": [
     {
@@ -65,7 +65,7 @@
     {
       "id": "bili",
       "name": "B站",
-      "version": "1.2.0",
+      "version": "1.3.0",
       "description": "看别人发的 B 站视频；定时自己刷、评论、回评论；抽帧看画面、发截图；按权限改自己的头像 / 签名；可单独选一个模型。",
       "category": "platform",
       "tags": [
@@ -87,10 +87,10 @@
         "tools"
       ],
       "replacesBuiltin": false,
-      "path": "bili-v1.2.0/bili.zip",
-      "sha256": "7aaefb83be5d6020f7efc82c73d0912d1d809cc7a0885146c6f0e433a050e31f",
-      "size": 31123,
-      "commit": "80f83700f76bc860efc29ac3f3aa663561443a99"
+      "path": "bili-v1.3.0/bili.zip",
+      "sha256": "40d08d014081120ffd87c22be066a876549aed1a11b8635b1124bbbe82dd737e",
+      "size": 32393,
+      "commit": "b2e443114b0e66ef1d65e6d5a79bd683fe799f78"
     },
     {
       "id": "delivery-inbox",
