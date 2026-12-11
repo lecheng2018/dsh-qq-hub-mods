@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createBili, filterVideos, digestOf, pickJson } from './duty.mjs'
+import { createBili, filterVideos, digestOf, pickJson, cleanShare } from './duty.mjs'
 import { biliModelOf } from './vision.mjs'
 import { fakeStore, noopLog } from './test/testkit.mjs'
 
@@ -124,6 +124,27 @@ test('纯函数：JSON 提取、视频过滤、交给她看的摘要', () => {
   assert.match(digest, /热评：/)
 })
 
+test('纯函数：清洗私聊分享文案里误用的「主人」称呼，不误伤正文', () => {
+  assert.equal(cleanShare(''), '')
+  assert.equal(cleanShare(null), '')
+  assert.equal(cleanShare('主人'), '')
+  assert.equal(cleanShare('主人，'), '')
+  // 没有可换的称呼：只去掉句首的「主人」，省略主语
+  assert.equal(cleanShare('主人，这个视频好搞笑'), '这个视频好搞笑')
+  assert.equal(cleanShare('主人：你看这个'), '你看这个')
+  assert.equal(cleanShare('主人 你看这个'), '你看这个')
+  assert.equal(cleanShare('主人你看这只猫会做饭！'), '你看这只猫会做饭！')
+  // 有称呼：换成称呼
+  assert.equal(cleanShare('主人，这个视频好搞笑', '小鱼'), '小鱼，这个视频好搞笑')
+  assert.equal(cleanShare('主人你看这只猫会做饭！', '小鱼'), '小鱼，你看这只猫会做饭！')
+  // 称呼本身就是「主人」：文案原样保留
+  assert.equal(cleanShare('主人，这个视频好搞笑', '主人'), '主人，这个视频好搞笑')
+  // 句首没有「主人」的一律不动，正文里带着的也不动
+  assert.equal(cleanShare('这个视频是讲主人和猫的', '小鱼'), '这个视频是讲主人和猫的')
+  assert.equal(cleanShare('UP主人的猫会做饭'), 'UP主人的猫会做饭')
+  assert.equal(cleanShare('  小鱼，这个视频好搞笑  ', '小鱼'), '小鱼，这个视频好搞笑')
+})
+
 test('刷一轮：看视频、按每天上限评论、分享给主人、记成她的经历', async () => {
   const { b, posted, sent, events, facts } = fakes({ decisions: [
     { i: 1, feeling: '米饭好香', comment: '看饿了', share: '', remember: '有个米饭大赛很好玩' },
@@ -143,6 +164,43 @@ test('刷一轮：看视频、按每天上限评论、分享给主人、记成�
   assert.equal(b.state().comments, 1)
   const r2 = await b.run({ force: true })
   assert.equal(r2.ok, false, '看过的不会再刷')
+})
+
+test('私聊分享：一轮默认只发 1 条，句首的「主人」换成称呼或省略', async () => {
+  const decisions = [
+    { i: 1, feeling: '米饭好香', comment: '', share: '主人你看这个米饭大赛！', remember: '' },
+    { i: 2, feeling: '猫好可爱', comment: '', share: '猫猫会做饭！', remember: '' },
+  ]
+  const first = '你看这个米饭大赛！\nhttps://www.bilibili.com/video/BV1aaaaaaaaa'
+  const second = '猫猫会做饭！\nhttps://www.bilibili.com/video/BV1bbbbbbbbb'
+  // 没配 maxSharesPerRun：一轮最多 1 条，第二条不发；没配称呼就省略主语
+  const one = fakes({ decisions })
+  const r1 = await one.b.run({ force: true })
+  assert.equal(r1.ok, true, r1.message)
+  assert.equal(r1.shared, 1)
+  assert.deepEqual(one.sent.map((x) => x.text), [first])
+  // 称呼：bili.shareCallName 优先，其次是非「主人」的 ownerName
+  for (const cfg of [baseConfig({ shareCallName: '小鱼' }), Object.assign(baseConfig(), { ownerName: '小鱼' })]) {
+    const named = fakes({ decisions, cfg })
+    assert.equal((await named.b.run({ force: true })).shared, 1)
+    assert.deepEqual(named.sent.map((x) => x.text), [`小鱼，${first}`])
+  }
+  // maxSharesPerRun 放宽到 2：两条都发
+  const two = fakes({ decisions, cfg: baseConfig({ maxSharesPerRun: 2 }) })
+  assert.equal((await two.b.run({ force: true })).shared, 2)
+  assert.deepEqual(two.sent.map((x) => x.text), [first, second])
+  // 清洗后只剩空文案的（整条就是「主人」）不占条数，名额让给下一条
+  const blank = fakes({ decisions: [{ i: 1, feeling: '米饭好香', comment: '', share: '主人', remember: '' }, decisions[1]] })
+  assert.equal((await blank.b.run({ force: true })).shared, 1)
+  assert.deepEqual(blank.sent.map((x) => x.text), [second])
+  // 0 = 本轮不分享；关掉 shareToOwner 也一样不发
+  for (const cfg of [baseConfig({ maxSharesPerRun: 0 }), baseConfig({ shareToOwner: false })]) {
+    const off = fakes({ decisions, cfg })
+    const r = await off.b.run({ force: true })
+    assert.equal(r.ok, true, r.message)
+    assert.equal(r.shared, 0)
+    assert.equal(off.sent.length, 0)
+  }
 })
 
 test('出站身份闸：拦下就不发、不计数、不记「已评论」', async () => {
