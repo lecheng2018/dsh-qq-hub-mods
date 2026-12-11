@@ -1,0 +1,15 @@
+{
+  "$schema": "../../schemas/module.schema.json",
+  "id": "anti-ai",
+  "name": "输出安全（草稿/发言隔离）",
+  "version": "1.0.0",
+  "description": "用 draft/say 双区隔离思考草稿与最终发言，并处理沉默、状态回显、客服腔和记忆/待办复述。",
+  "category": "manage",
+  "tags": ["输出安全", "草稿隔离", "去AI味", "沉默"],
+  "author": "肥鱼鱼",
+  "license": "MIT",
+  "api": 1,
+  "minPluginVersion": "1.4.3",
+  "requires": [],
+  "capabilities": []
+}
